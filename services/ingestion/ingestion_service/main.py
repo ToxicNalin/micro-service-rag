@@ -14,13 +14,14 @@ from common.logging import RequestIdMiddleware, configure_logging, unhandled_exc
 from common.settings import check_production_secrets
 from ingestion_service.config import get_settings
 from ingestion_service.db import ping_db
+from ingestion_service.pipeline import recover_interrupted_jobs
 
 log = logging.getLogger("ingestion_service")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Wait for Qdrant, load the embedding models, and make sure the chunks collection exists."""
+    """Wait for Qdrant, load the models, ensure the chunks collection, fail jobs a restart interrupted."""
     settings = get_settings()
     check_production_secrets(settings)
     await anyio.to_thread.run_sync(vectorstore.wait_for_qdrant)
@@ -28,12 +29,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await anyio.to_thread.run_sync(embeddings.warmup)
     dim = await anyio.to_thread.run_sync(embeddings.dense_dim)
     await anyio.to_thread.run_sync(vectorstore.ensure_chunks_collection, dim)
+    recovered = await recover_interrupted_jobs()
     log.info(
         "ingestion service starting",
         extra={
             "environment": settings.environment,
             "dense_dim": dim,
             "collection": settings.chunks_collection,
+            "recovered_jobs": recovered,
         },
     )
     yield

@@ -2227,7 +2227,7 @@ Claude ticks a box when a step's tests pass; you confirm it with the "Done when"
 - [x] 2.4 User management and the last-admin rule
 - [x] 3.1 Ingestion skeleton, models and migrations
 - [x] 3.2 Parsers and chunker
-- [ ] 3.3 Indexer, pipeline and job recovery
+- [x] 3.3 Indexer, pipeline and job recovery
 - [ ] 3.4 Documents API
 - [ ] 4.1 Retrieval skeleton and fusion
 - [ ] 4.2 Hybrid search API
@@ -2301,4 +2301,9 @@ Design decisions made in this spec. Claude appends new rows when a step forces a
 | 2026-11-29 | 3.2 | PDF pages with no text still produce an (empty) Section; corrupt/encrypted PDFs and corrupt DOCX raise `ValueError` with a readable message | Keeps `doc.pages` = page count; the job then fails with a helpful error instead of a stack trace. |
 | 2026-11-29 | 3.2 | DOCX: merged table cells are emitted once; text before the first heading is its own section (heading `None`) | python-docx repeats a merged cell for every grid column it spans. |
 | 2026-11-29 | 3.2 | Overlap tail: if the last `overlap` characters contain no whitespace (e.g. hard-split text) the next chunk gets no overlap | Never starts a chunk mid-word; nothing is lost because hard splits are contiguous. |
+| 2026-11-29 | 3.3 | `process_job` locks the document row (`SELECT … FOR UPDATE`) before marking it ready; if the row is gone it deletes the points it just wrote. **Step 3.4's delete route must also lock the row before deleting vectors.** | With both sides locking, a delete racing a running job can never leave orphaned chunks (either order ends with no points). |
+| 2026-11-29 | 3.3 | A failed job also deletes the document's vectors and sets `chunk_count = 0` | A document marked `failed` must not stay searchable (e.g. a crash after indexing, or a failed re-upload). |
+| 2026-11-29 | 3.3 | `_semaphore` is re-created when the running event loop changes; cache invalidation runs after the semaphore is released | An `asyncio.Semaphore` belongs to the first loop it waits on (tests use a loop per test); a slow retrieval call must not hold an ingestion slot. |
+| 2026-11-29 | 3.3 | The pipeline calls `parsers`, `chunker`, `embeddings`, `indexer` and `cache_client` through their modules; `cache_client._transport` lets tests inject an `httpx.MockTransport` | Tests (and Step 7.2) can patch them. |
+| 2026-11-29 | 3.3 | Expected input errors (`ValueError`: unsupported, empty, corrupt) are logged as warnings without a traceback; anything else with `log.exception` | Keeps logs readable; real bugs still get a stack trace. |
 | 2026-11-24 | 2.4 | Known property, not changed: a demoted or deactivated user's existing **access** token keeps its old role until it expires (≤ 15 min); refresh tokens are revoked at once | Access tokens are stateless JWTs verified by every service without calling auth; the short TTL bounds the window. |
