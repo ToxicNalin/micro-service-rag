@@ -2226,7 +2226,7 @@ Claude ticks a box when a step's tests pass; you confirm it with the "Done when"
 - [x] 2.3 Register, login, refresh, logout, me, change password
 - [x] 2.4 User management and the last-admin rule
 - [x] 3.1 Ingestion skeleton, models and migrations
-- [ ] 3.2 Parsers and chunker
+- [x] 3.2 Parsers and chunker
 - [ ] 3.3 Indexer, pipeline and job recovery
 - [ ] 3.4 Documents API
 - [ ] 4.1 Retrieval skeleton and fusion
@@ -2297,4 +2297,8 @@ Design decisions made in this spec. Claude appends new rows when a step forces a
 | 2026-11-24 | 3.1 | Ingestion `GET /health` returns `{"status": "ok", "db": "ok"\|"down", "qdrant": "ok"\|"down"}`, 503 if either is down | §6.3 names both checks but no body; this mirrors the auth shape. |
 | 2026-11-24 | 3.1 | `configure_logging` sets the `httpx`/`httpcore` loggers to WARNING | qdrant-client logs every HTTP call (incl. the 10 s health check) at INFO, which drowned the service logs. |
 | 2026-11-24 | 3.1 | Step 3.1 tests live in `tests/integration/test_ingestion_api.py` (startup, health, migration-vs-models); Step 3.4 extends that file | The step lists no tests; these catch schema drift and startup failures early. |
+| 2026-11-29 | 3.2 | Markdown headings follow CommonMark ATX rules: a closing `#` run needs a space before it (`# C#` keeps "C#"), empty headings (`#`) are dropped, 4-space-indented `#` lines and fenced code (` ``` ` / `~~~`) are body text | Avoids mangled titles and fake headings from code samples. |
+| 2026-11-29 | 3.2 | PDF pages with no text still produce an (empty) Section; corrupt/encrypted PDFs and corrupt DOCX raise `ValueError` with a readable message | Keeps `doc.pages` = page count; the job then fails with a helpful error instead of a stack trace. |
+| 2026-11-29 | 3.2 | DOCX: merged table cells are emitted once; text before the first heading is its own section (heading `None`) | python-docx repeats a merged cell for every grid column it spans. |
+| 2026-11-29 | 3.2 | Overlap tail: if the last `overlap` characters contain no whitespace (e.g. hard-split text) the next chunk gets no overlap | Never starts a chunk mid-word; nothing is lost because hard splits are contiguous. |
 | 2026-11-24 | 2.4 | Known property, not changed: a demoted or deactivated user's existing **access** token keeps its old role until it expires (≤ 15 min); refresh tokens are revoked at once | Access tokens are stateless JWTs verified by every service without calling auth; the short TTL bounds the window. |
