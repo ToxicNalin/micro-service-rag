@@ -15,6 +15,7 @@ from common.settings import check_production_secrets
 from ingestion_service.config import get_settings
 from ingestion_service.db import ping_db
 from ingestion_service.pipeline import recover_interrupted_jobs
+from ingestion_service.routers import documents
 
 log = logging.getLogger("ingestion_service")
 
@@ -59,6 +60,7 @@ def create_app() -> FastAPI:
     app = FastAPI(title="DocMind ingestion", lifespan=lifespan)
     app.add_middleware(RequestIdMiddleware)
     app.add_exception_handler(Exception, unhandled_exception_handler)
+    app.include_router(documents.router)
 
     @app.get("/health")
     async def health() -> JSONResponse:

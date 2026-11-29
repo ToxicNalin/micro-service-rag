@@ -2203,6 +2203,7 @@ If sound only plays in one ear, check that the balance setting in the app is cen
 | "port is already allocated" | Something else uses 5432/6379/8000 (a local Postgres or Redis). Stop it, or change the left-hand port in `docker-compose.yml`. |
 | Everyone gets `401 invalid token` after `docker compose down -v` | The signing key was recreated. Log in again. |
 | `curl` behaves strangely in PowerShell | Use `curl.exe`, or the Swagger UI at `/docs` of each service. |
+| Python scripts calling `http://localhost:8001`–`8003` take ~2 s per request | Windows tries IPv6 (`::1`) first and retries the refused connection for ~2 s; those ports are bound to `127.0.0.1` only. Use `http://127.0.0.1:<port>` in scripts. Browsers are not affected. |
 | Can't activate the venv | `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, then `.venv\Scripts\Activate.ps1`. |
 | Ollama not reachable from Docker | `LLM_BASE_URL=http://host.docker.internal:11434/v1`, `LLM_PROVIDER=openai`, Ollama running, model pulled (`ollama pull llama3.1`). |
 | RAGAS: `'AsyncBeta' object has no attribute 'tools'` | An old instructor version is installed: `pip install "instructor>=1.17,<2"`. |
@@ -2228,7 +2229,7 @@ Claude ticks a box when a step's tests pass; you confirm it with the "Done when"
 - [x] 3.1 Ingestion skeleton, models and migrations
 - [x] 3.2 Parsers and chunker
 - [x] 3.3 Indexer, pipeline and job recovery
-- [ ] 3.4 Documents API
+- [x] 3.4 Documents API
 - [ ] 4.1 Retrieval skeleton and fusion
 - [ ] 4.2 Hybrid search API
 - [ ] 4.3 Semantic cache
@@ -2306,4 +2307,8 @@ Design decisions made in this spec. Claude appends new rows when a step forces a
 | 2026-11-29 | 3.3 | `_semaphore` is re-created when the running event loop changes; cache invalidation runs after the semaphore is released | An `asyncio.Semaphore` belongs to the first loop it waits on (tests use a loop per test); a slow retrieval call must not hold an ingestion slot. |
 | 2026-11-29 | 3.3 | The pipeline calls `parsers`, `chunker`, `embeddings`, `indexer` and `cache_client` through their modules; `cache_client._transport` lets tests inject an `httpx.MockTransport` | Tests (and Step 7.2) can patch them. |
 | 2026-11-29 | 3.3 | Expected input errors (`ValueError`: unsupported, empty, corrupt) are logged as warnings without a traceback; anything else with `log.exception` | Keeps logs readable; real bugs still get a stack trace. |
+| 2026-11-29 | 3.4 | `DELETE /documents/{id}` locks the row (`FOR UPDATE`), deletes vectors, then deletes the jobs explicitly and the row | Pairs with the pipeline's lock (3.3); verified live: deletes at 0–4 s into a running job left 0 orphaned points (5/5). Explicit job delete keeps SQLite (no FK enforcement) in step with Postgres' cascade. |
+| 2026-11-29 | 3.4 | Upload details: `markdown` is stored as `file_type = "md"`; the same file twice in one request yields one document and one job; a re-upload resets `error` and `uploaded_by`; `safe_filename` keeps the extension when truncating to 255 | §4.1 lists `md`; avoids duplicate jobs; truncation must not change the file type. |
+| 2026-11-29 | 3.4 | A token whose `tid`/`sub` is not a UUID gets 401 in ingestion | Auth only issues UUIDs; anything else is not a valid DocMind token. |
+| 2026-11-29 | 3.4 | Cache invalidation stays inline (before the 204), as specified, although it adds ~4 s per delete while the retrieval service does not exist (Docker DNS takes ~4 s to fail for `retrieval`) | Inline keeps "delete, then ask again" deterministic (the smoke test relies on it); the delay disappears once retrieval runs (Phase 4). |
 | 2026-11-24 | 2.4 | Known property, not changed: a demoted or deactivated user's existing **access** token keeps its old role until it expires (≤ 15 min); refresh tokens are revoked at once | Access tokens are stateless JWTs verified by every service without calling auth; the short TTL bounds the window. |

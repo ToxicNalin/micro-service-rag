@@ -1,10 +1,11 @@
 """Ingestion service API. Step 3.1: startup, health and migrations; Step 3.4 adds the documents API."""
 
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 import sqlalchemy as sa
 from alembic import command
@@ -16,10 +17,12 @@ from fastapi.testclient import TestClient
 from qdrant_client import QdrantClient
 
 from common import vectorstore
+from ingestion_service import cache_client
 from ingestion_service import config as ingestion_config
 from ingestion_service import db as ingestion_db
 from ingestion_service.main import create_app
 from ingestion_service.models import Base, Document, DocumentStatus, IngestionJob, JobStatus
+from ingestion_service.routers.documents import safe_filename
 
 INGESTION_DIR = Path(__file__).resolve().parents[2] / "services" / "ingestion"
 
@@ -199,3 +202,278 @@ def test_migration_matches_models(monkeypatch: pytest.MonkeyPatch, sqlite_url: s
         assert set(sa.inspect(conn).get_table_names()) == {"alembic_version"}
     engine.dispose()
     ingestion_config.get_settings.cache_clear()
+
+
+# ---------- Step 3.4: documents API ----------
+
+TENANT_A, TENANT_B = str(uuid.uuid4()), str(uuid.uuid4())
+ADMIN_A, MEMBER_A, ADMIN_B = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+MANUAL = b"""# X200 Manual
+
+## Battery
+The battery lasts about 30 hours with ANC on and 40 hours with ANC off.
+
+## Warranty
+The X200 comes with a two-year limited warranty covering manufacturing defects.
+"""
+
+
+@pytest.fixture
+def docs_client(
+    ingestion_env: str, use_local_verifier: Any, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[tuple[TestClient, list[uuid.UUID]]]:
+    """Ingestion app verifying test tokens; cache invalidations are recorded instead of sent."""
+    invalidated: list[uuid.UUID] = []
+
+    async def record(tenant_id: uuid.UUID) -> None:
+        invalidated.append(tenant_id)
+
+    monkeypatch.setattr(cache_client, "invalidate_tenant_cache", record)
+    with TestClient(create_app()) as client:
+        yield client, invalidated
+
+
+@pytest.fixture
+def h(make_token: Callable[..., str]) -> dict[str, dict[str, str]]:
+    """Authorization headers for an admin and a member of tenant A and an admin of tenant B."""
+
+    def bearer(tid: str, uid: str, role: str) -> dict[str, str]:
+        return {"Authorization": f"Bearer {make_token(tid, uid, role)}"}
+
+    return {
+        "admin_a": bearer(TENANT_A, ADMIN_A, "admin"),
+        "member_a": bearer(TENANT_A, MEMBER_A, "member"),
+        "admin_b": bearer(TENANT_B, ADMIN_B, "admin"),
+    }
+
+
+def _upload(client: TestClient, headers: dict[str, str], *files: tuple[str, bytes]) -> httpx.Response:
+    return client.post(
+        "/documents",
+        files=[("files", (name, data, "application/octet-stream")) for name, data in files],
+        headers=headers,
+    )
+
+
+def _tenant_points(tenant: str) -> list[Any]:
+    records, _ = vectorstore.client().scroll(
+        "documents", scroll_filter=vectorstore.tenant_filter(tenant), limit=1000, with_payload=True
+    )
+    return records
+
+
+def test_upload_processes_document(docs_client: tuple[TestClient, list], h: dict) -> None:
+    client, invalidated = docs_client
+    resp = _upload(client, h["admin_a"], ("manual.md", MANUAL))
+    assert resp.status_code == 202, resp.text
+    (item,) = resp.json()["jobs"]
+    assert item["filename"] == "manual.md"
+
+    # TestClient runs background tasks before returning, so the job has finished
+    job = client.get(f"/jobs/{item['job_id']}", headers=h["admin_a"]).json()
+    assert job["status"] == "done" and job["total_chunks"] >= 2
+    doc = client.get(f"/documents/{item['document_id']}", headers=h["admin_a"]).json()
+    assert doc["status"] == "ready" and doc["chunk_count"] == job["total_chunks"]
+    assert doc["file_type"] == "md" and doc["size_bytes"] == len(MANUAL) and doc["uploaded_by"] == ADMIN_A
+    assert "tenant_id" not in doc and "content_hash" not in doc
+
+    points = _tenant_points(TENANT_A)
+    assert len(points) == doc["chunk_count"]
+    assert {p.payload["tenant_id"] for p in points} == {TENANT_A}
+    assert invalidated == [uuid.UUID(TENANT_A)]
+
+
+def test_multiple_files_and_duplicates_in_one_request(docs_client: tuple[TestClient, list], h: dict) -> None:
+    client, _ = docs_client
+    other = b"Plain text notes about pairing: hold the power button for ten seconds."
+    resp = _upload(client, h["admin_a"], ("a.md", MANUAL), ("notes.txt", other), ("copy-of-a.md", MANUAL))
+    jobs = resp.json()["jobs"]
+    assert resp.status_code == 202 and len(jobs) == 3
+    assert jobs[0]["document_id"] == jobs[2]["document_id"] and jobs[0]["job_id"] == jobs[2]["job_id"]
+    assert len(client.get("/documents", headers=h["admin_a"]).json()) == 2
+
+
+def test_reupload_is_idempotent(docs_client: tuple[TestClient, list], h: dict) -> None:
+    client, _ = docs_client
+    first = _upload(client, h["admin_a"], ("manual.md", MANUAL)).json()["jobs"][0]
+    points_before = len(_tenant_points(TENANT_A))
+    second = _upload(client, h["admin_a"], ("manual-v1.md", MANUAL)).json()["jobs"][0]
+    assert second["document_id"] == first["document_id"]
+    assert second["job_id"] != first["job_id"]
+    docs = client.get("/documents", headers=h["admin_a"]).json()
+    assert len(docs) == 1 and docs[0]["filename"] == "manual-v1.md" and docs[0]["status"] == "ready"
+    assert len(_tenant_points(TENANT_A)) == points_before
+
+
+def test_reupload_while_processing_returns_existing_job(
+    docs_client: tuple[TestClient, list], h: dict, ingestion_env: str
+) -> None:
+    client, _ = docs_client
+    first = _upload(client, h["admin_a"], ("manual.md", MANUAL)).json()["jobs"][0]
+    engine = sa.create_engine(_sync_url(ingestion_env))  # pretend the job is still running
+    with engine.begin() as conn:
+        conn.execute(sa.update(Document).values(status=DocumentStatus.processing))
+        conn.execute(sa.update(IngestionJob).values(status=JobStatus.embedding))
+    engine.dispose()
+    again = _upload(client, h["admin_a"], ("manual.md", MANUAL)).json()["jobs"][0]
+    assert again["job_id"] == first["job_id"]
+    engine = sa.create_engine(_sync_url(ingestion_env))
+    with engine.connect() as conn:
+        assert conn.execute(sa.select(sa.func.count()).select_from(IngestionJob)).scalar_one() == 1
+    engine.dispose()
+
+
+def test_member_cannot_upload_or_delete_but_can_read(docs_client: tuple[TestClient, list], h: dict) -> None:
+    client, _ = docs_client
+    assert _upload(client, h["member_a"], ("manual.md", MANUAL)).status_code == 403
+    item = _upload(client, h["admin_a"], ("manual.md", MANUAL)).json()["jobs"][0]
+    assert client.delete(f"/documents/{item['document_id']}", headers=h["member_a"]).status_code == 403
+    assert client.get("/documents", headers=h["member_a"]).status_code == 200
+    assert client.get(f"/documents/{item['document_id']}", headers=h["member_a"]).status_code == 200
+    assert client.get(f"/jobs/{item['job_id']}", headers=h["member_a"]).status_code == 200
+
+
+def test_routes_require_token(docs_client: tuple[TestClient, list]) -> None:
+    client, _ = docs_client
+    assert client.get("/documents").status_code == 401
+    assert _upload(client, {}, ("manual.md", MANUAL)).status_code == 401
+    assert client.get(f"/jobs/{uuid.uuid4()}").status_code == 401
+
+
+@pytest.mark.parametrize(
+    ("name", "data", "code"),
+    [
+        ("photo.png", b"\x89PNG", 415),
+        ("legacy.doc", b"old word", 415),
+        ("noext", b"text", 415),
+        ("empty.md", b"", 400),
+    ],
+)
+def test_upload_validation(
+    docs_client: tuple[TestClient, list], h: dict, name: str, data: bytes, code: int
+) -> None:
+    client, _ = docs_client
+    assert _upload(client, h["admin_a"], (name, data)).status_code == code
+
+
+def test_too_large_is_413(
+    docs_client: tuple[TestClient, list], h: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, _ = docs_client
+    monkeypatch.setenv("MAX_UPLOAD_MB", "1")
+    ingestion_config.get_settings.cache_clear()
+    resp = _upload(client, h["admin_a"], ("big.txt", b"a" * (1024 * 1024 + 1)))
+    assert resp.status_code == 413
+    assert _upload(client, h["admin_a"], ("ok.txt", b"word " * 200_000)).status_code == 202  # 1,000,000 bytes
+
+
+def test_one_bad_file_rejects_the_whole_request(docs_client: tuple[TestClient, list], h: dict) -> None:
+    client, _ = docs_client
+    resp = _upload(client, h["admin_a"], ("good.md", MANUAL), ("bad.exe", b"MZ"))
+    assert resp.status_code == 415
+    assert client.get("/documents", headers=h["admin_a"]).json() == []
+
+
+def test_quota_exceeded_is_409(
+    docs_client: tuple[TestClient, list], h: dict, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client, _ = docs_client
+    monkeypatch.setenv("MAX_DOCUMENTS_PER_TENANT", "2")
+    ingestion_config.get_settings.cache_clear()
+    files = [
+        (f"doc{i}.txt", f"Document number {i} with enough text to be indexed.".encode()) for i in range(3)
+    ]
+    assert _upload(client, h["admin_a"], files[0], files[1]).status_code == 202
+    resp = _upload(client, h["admin_a"], files[2])
+    assert resp.status_code == 409 and "limit" in resp.json()["detail"]
+    assert _upload(client, h["admin_a"], files[0]).status_code == 202  # re-upload is not a new document
+    assert _upload(client, h["admin_b"], files[2]).status_code == 202  # the quota is per tenant
+
+
+def test_other_tenant_gets_404(docs_client: tuple[TestClient, list], h: dict) -> None:
+    client, _ = docs_client
+    item = _upload(client, h["admin_a"], ("manual.md", MANUAL)).json()["jobs"][0]
+    assert client.get(f"/documents/{item['document_id']}", headers=h["admin_b"]).status_code == 404
+    assert client.delete(f"/documents/{item['document_id']}", headers=h["admin_b"]).status_code == 404
+    assert client.get(f"/jobs/{item['job_id']}", headers=h["admin_b"]).status_code == 404
+    assert client.get("/documents", headers=h["admin_b"]).json() == []
+    # still intact for its owner
+    assert client.get(f"/documents/{item['document_id']}", headers=h["admin_a"]).json()["status"] == "ready"
+    assert len(_tenant_points(TENANT_A)) > 0
+
+
+def test_same_file_in_two_tenants_is_two_documents(docs_client: tuple[TestClient, list], h: dict) -> None:
+    client, _ = docs_client
+    a = _upload(client, h["admin_a"], ("manual.md", MANUAL)).json()["jobs"][0]
+    b = _upload(client, h["admin_b"], ("manual.md", MANUAL)).json()["jobs"][0]
+    assert a["document_id"] != b["document_id"]
+    assert {p.payload["doc_id"] for p in _tenant_points(TENANT_B)} == {b["document_id"]}
+
+
+def test_delete_removes_row_jobs_and_points(
+    docs_client: tuple[TestClient, list], h: dict, ingestion_env: str
+) -> None:
+    client, invalidated = docs_client
+    item = _upload(client, h["admin_a"], ("manual.md", MANUAL)).json()["jobs"][0]
+    keep = _upload(
+        client, h["admin_a"], ("other.txt", b"Another document that must survive the delete.")
+    ).json()
+    invalidated.clear()
+
+    resp = client.delete(f"/documents/{item['document_id']}", headers=h["admin_a"])
+    assert resp.status_code == 204
+    assert client.get(f"/documents/{item['document_id']}", headers=h["admin_a"]).status_code == 404
+    assert client.get(f"/jobs/{item['job_id']}", headers=h["admin_a"]).status_code == 404
+    assert {p.payload["doc_id"] for p in _tenant_points(TENANT_A)} == {keep["jobs"][0]["document_id"]}
+    assert invalidated == [uuid.UUID(TENANT_A)]
+    assert client.delete(f"/documents/{item['document_id']}", headers=h["admin_a"]).status_code == 404
+
+
+def test_list_is_newest_first(docs_client: tuple[TestClient, list], h: dict, ingestion_env: str) -> None:
+    client, _ = docs_client
+    for name in ("first.txt", "second.txt"):
+        _upload(client, h["admin_a"], (name, f"{name} has some text that is long enough.".encode()))
+    engine = sa.create_engine(_sync_url(ingestion_env))  # make the order unambiguous
+    with engine.begin() as conn:
+        conn.execute(
+            sa.update(Document)
+            .where(Document.filename == "first.txt")
+            .values(created_at=sa.text("'2020-01-01'"))
+        )
+    engine.dispose()
+    names = [d["filename"] for d in client.get("/documents", headers=h["admin_a"]).json()]
+    assert names == ["second.txt", "first.txt"]
+
+
+def test_failed_parse_is_reported_on_the_job(docs_client: tuple[TestClient, list], h: dict) -> None:
+    client, _ = docs_client
+    item = _upload(client, h["admin_a"], ("scan.pdf", b"%PDF-1.4 not a real pdf")).json()["jobs"][0]
+    job = client.get(f"/jobs/{item['job_id']}", headers=h["admin_a"]).json()
+    assert job["status"] == "failed" and job["error"]
+    assert client.get(f"/documents/{item['document_id']}", headers=h["admin_a"]).json()["status"] == "failed"
+
+
+def test_invalid_ids_are_rejected(docs_client: tuple[TestClient, list], h: dict) -> None:
+    client, _ = docs_client
+    assert client.get("/documents/not-a-uuid", headers=h["admin_a"]).status_code == 422
+    assert client.get(f"/jobs/{uuid.uuid4()}", headers=h["admin_a"]).status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("raw", "safe"),
+    [
+        ("../../etc/passwd.txt", "passwd.txt"),
+        ("C:\\Users\\me\\report.pdf", "report.pdf"),
+        ("bad\x00name\x1f.md", "badname.md"),
+        ("", "upload"),
+        ("..", "upload"),
+        ("  spaced.txt  ", "spaced.txt"),
+    ],
+)
+def test_safe_filename(raw: str, safe: str) -> None:
+    assert safe_filename(raw) == safe
+
+
+def test_safe_filename_truncates_but_keeps_extension() -> None:
+    name = safe_filename("x" * 400 + ".docx")
+    assert len(name) == 255 and name.endswith(".docx")
