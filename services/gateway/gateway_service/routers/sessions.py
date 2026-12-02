@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Request, Response, 
 
 from common.security import Principal, get_principal
 from gateway_service.memory import SESSION_ID_PATTERN, ChatMemory
+from gateway_service.schemas import SessionOut
 
 router = APIRouter(prefix="/api/sessions", tags=["sessions"])
 
@@ -17,11 +18,9 @@ def _memory(request: Request) -> ChatMemory:
 
 
 @router.get("")
-async def list_sessions(
-    request: Request, principal: Principal = Depends(get_principal)
-) -> list[dict[str, Any]]:
+async def list_sessions(request: Request, principal: Principal = Depends(get_principal)) -> list[SessionOut]:
     """The caller's sessions, newest first: `[{session_id, title, updated_at}]` (times are unix seconds)."""
-    return await _memory(request).list_sessions(principal)
+    return [SessionOut(**item) for item in await _memory(request).list_sessions(principal)]
 
 
 @router.get("/{session_id}/messages")

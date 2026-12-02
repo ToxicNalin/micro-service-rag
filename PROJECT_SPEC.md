@@ -2240,7 +2240,7 @@ Claude ticks a box when a step's tests pass; you confirm it with the "Done when"
 - [x] 5.3 Documents proxy
 - [x] 5.4 LLM providers, prompts, planner and citations
 - [x] 5.5 Memory, sessions and rate limiting
-- [ ] 5.6 Chat pipeline with semantic cache
+- [x] 5.6 Chat pipeline with semantic cache
 - [ ] 5.7 Smoke test against the running stack
 - [ ] 6.1 Shell, styles, vendored libraries and API client
 - [ ] 6.2 Login and registration
@@ -2349,3 +2349,9 @@ Design decisions made in this spec. Claude appends new rows when a step forces a
 | 2026-12-02 | 5.5 | Session IDs are checked against `^[A-Za-z0-9_-]{1,64}$` on the routes (422) and again inside `ChatMemory`'s key builders (`ValueError`) | Keys are built only from the Principal plus a safe ID, so no input can reach another user's keys (I5). |
 | 2026-12-02 | 5.5 | `DELETE /api/sessions/{id}` answers 204 even when the session doesn't exist | It only ever touches the caller's own keys, so idempotent delete leaks nothing. |
 | 2026-12-02 | 5.5 | Any `RedisError` during a request becomes 503 `redis unavailable` (app-wide handler); `user_rate_limit` shares the login limiter's fail-closed check | Chat memory and rate limits need Redis; an outage is reported like any other unavailable dependency, never as unlimited access. |
+| 2026-12-02 | 5.6 | `first_token_ms` is measured from the start of the request (time to first token as the user sees it); `generate_ms` from the start of generation; `cache_ms` is the last cache lookup | The numbers the UI and the smoke test care about. |
+| 2026-12-02 | 5.6 | `ChatRequest.doc_ids` items are limited to 1–64 characters (retrieval's limit) | A bad ID is a 422 at the edge instead of a "Search is unavailable" error later. |
+| 2026-12-02 | 5.6 | Small talk (step 3) also sends the session history (`as_llm_messages`) with `ANSWER_SYSTEM`; a cache hit saves the exchange with the cited sources of the cached answer and `cached=True`; a follow-up hit reports the standalone question as `rewritten_query` | "thanks, and the other one?" needs context; replayed answers still show their sources in the session. |
+| 2026-12-02 | 5.6 | If something fails after `/api/chat` has started streaming, the stream ends with an `error` event: Redis or an internal service → code `upstream` ("A required service is unavailable"); anything else → code `internal` ("Something went wrong", logged with the traceback). `/api/ask` lets these reach the app's handlers (503/500) | Response headers are already sent, so the error must travel in the stream; §7.3 lists `upstream` and `llm`, and `internal` covers bugs. |
+| 2026-12-02 | 5.6 | The gateway logs a warning at startup when `LLM_PROVIDER=anthropic` and `ANTHROPIC_API_KEY` is empty; `GET /api/sessions` now uses `SessionOut` as its response model | Without a key the SDK raises `TypeError: Could not resolve authentication method`, which looked like a bug in the logs. |
+| 2026-12-02 | 5.6 | Live check without an LLM key: planner fallback → real hybrid search (Warranty section first) → `llm` error event; `/api/ask` → 502; an answer seeded through retrieval's `/cache/store` was served to a paraphrase in a new session with `cached: true` in 67 ms; a fake key gives 401 for both models (`complete` and `stream`), so the SDK accepts the request shape | The real-answer "Done when" checks need a key. |

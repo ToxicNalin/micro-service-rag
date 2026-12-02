@@ -19,9 +19,10 @@ from common.security import get_verifier
 from common.settings import check_production_secrets
 from gateway_service.clients import ServiceClients, UpstreamError
 from gateway_service.config import Settings, get_settings
+from gateway_service.llm import build_llm
 from gateway_service.memory import ChatMemory
 from gateway_service.middleware import SecurityHeadersMiddleware, security_headers_for
-from gateway_service.routers import auth, documents, health, sessions, users
+from gateway_service.routers import admin, auth, chat, documents, health, sessions, users
 
 log = logging.getLogger("gateway_service")
 
@@ -58,15 +59,27 @@ async def _warm_jwks() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Create the service clients, the Redis client and chat memory, warm the JWKS; close them on shutdown."""
+    """Create the service clients, Redis, chat memory and both LLMs, warm the JWKS; close them on shutdown."""
     settings = get_settings()
     check_production_secrets(settings)
     app.state.settings = settings
     app.state.clients = build_clients(settings)
     app.state.redis = build_redis(settings)
     app.state.memory = ChatMemory(app.state.redis, settings.history_max_messages)
+    app.state.answer_llm = build_llm(settings, settings.llm_model)
+    app.state.planner_llm = build_llm(settings, settings.planner_model)
+    if settings.llm_provider.strip().lower() == "anthropic" and not settings.anthropic_api_key:
+        log.warning("ANTHROPIC_API_KEY is empty: answers fail (and the planner falls back) until it is set")
     await _warm_jwks()
-    log.info("gateway starting", extra={"environment": settings.environment})
+    log.info(
+        "gateway starting",
+        extra={
+            "environment": settings.environment,
+            "llm_provider": settings.llm_provider,
+            "llm_model": settings.llm_model,
+            "planner_model": settings.planner_model,
+        },
+    )
     try:
         yield
     finally:
@@ -108,6 +121,8 @@ def create_app() -> FastAPI:
     app.include_router(users.router)
     app.include_router(documents.router)
     app.include_router(sessions.router)
+    app.include_router(chat.router)
+    app.include_router(admin.router)
 
     static_dir = Path(os.getenv("STATIC_DIR", "static"))
     if static_dir.is_dir():  # mounted last, so every API route wins over a file path
