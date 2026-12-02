@@ -14,6 +14,7 @@ from common.logging import RequestIdMiddleware, configure_logging, unhandled_exc
 from common.settings import check_production_secrets
 from retrieval_service import search
 from retrieval_service.config import get_settings
+from retrieval_service.routers import cache as cache_router
 from retrieval_service.routers import search as search_router
 
 log = logging.getLogger("retrieval_service")
@@ -60,6 +61,7 @@ def create_app() -> FastAPI:
     app.add_middleware(RequestIdMiddleware)
     app.add_exception_handler(Exception, unhandled_exception_handler)
     app.include_router(search_router.router)
+    app.include_router(cache_router.router)
 
     @app.get("/health")
     async def health() -> JSONResponse:
