@@ -114,10 +114,35 @@ def test_docs_pages_get_their_own_csp(gateway: TestClient) -> None:
 # ---------- static UI ----------
 
 
-def test_serves_placeholder_ui(gateway: TestClient) -> None:
+def test_serves_the_ui(gateway: TestClient) -> None:
     resp = gateway.get("/")
-    assert resp.status_code == 200 and "DocMind UI is built in Phase 6" in resp.text
-    assert resp.headers["content-type"].startswith("text/html")
+    assert resp.status_code == 200 and resp.headers["content-type"].startswith("text/html")
+    assert 'id="auth-view"' in resp.text and 'id="app-view"' in resp.text
+    assert '<script type="module" src="js/app.js"></script>' in resp.text
+
+
+JAVASCRIPT_TYPES = ("text/javascript", "application/javascript")
+
+
+@pytest.mark.parametrize(
+    ("path", "allowed_types"),
+    [
+        ("/js/app.js", JAVASCRIPT_TYPES),
+        ("/js/ui.js", JAVASCRIPT_TYPES),
+        ("/js/api.js", JAVASCRIPT_TYPES),
+        ("/vendor/marked.esm.js", JAVASCRIPT_TYPES),
+        ("/vendor/purify.es.js", JAVASCRIPT_TYPES),
+        ("/css/styles.css", ("text/css",)),
+    ],
+)
+def test_ui_files_have_the_types_browsers_require(
+    gateway: TestClient, path: str, allowed_types: tuple[str, ...]
+) -> None:
+    # with X-Content-Type-Options: nosniff, a module script served as anything but JavaScript is refused
+    resp = gateway.get(path)
+    assert resp.status_code == 200
+    assert resp.headers["content-type"].split(";")[0] in allowed_types
+    assert resp.headers["X-Content-Type-Options"] == "nosniff"
 
 
 def test_api_routes_win_over_static_files(gateway: TestClient) -> None:

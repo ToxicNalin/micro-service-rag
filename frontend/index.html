@@ -2,9 +2,151 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
   <title>DocMind</title>
+  <!-- inline SVG icon (img-src allows data:), so the browser doesn't request a missing /favicon.ico -->
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%237c9cff'/%3E%3Cpath d='M10 8h6a8 8 0 0 1 0 16h-6z' fill='none' stroke='%230e1220' stroke-width='3'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/styles.css">
+  <!-- the whole app is ES modules from this origin: no inline scripts or on* attributes (the CSP blocks them) -->
+  <script type="module" src="js/app.js"></script>
 </head>
 <body>
-  <p>DocMind UI is built in Phase 6</p>
+  <noscript><p class="noscript">DocMind needs JavaScript. Please enable it and reload the page.</p></noscript>
+  <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+
+  <!-- ============ Auth view: log in or create an organization ============ -->
+  <main id="auth-view" class="auth-view" hidden>
+    <div class="auth-card">
+      <header class="brand brand-large">
+        <span class="logo" aria-hidden="true">D</span>
+        <div>
+          <h1>DocMind</h1>
+          <p class="muted">Ask questions about your organization's documents and get answers that cite their sources.</p>
+        </div>
+      </header>
+
+      <!-- method="post" so a form submitted before the scripts load never puts a password in the URL -->
+      <form id="login-form" class="form" method="post">
+        <h2>Log in</h2>
+        <label class="field" for="login-email">Email</label>
+        <input id="login-email" name="email" type="email" autocomplete="username" maxlength="254" required>
+        <label class="field" for="login-password">Password</label>
+        <input id="login-password" name="password" type="password" autocomplete="current-password" maxlength="256" required>
+        <p class="form-error" role="alert" hidden></p>
+        <button type="submit" class="btn btn-primary btn-block">Log in</button>
+        <p class="form-switch">New here? <button type="button" id="show-register" class="link-btn">Create an organization</button></p>
+      </form>
+
+      <form id="register-form" class="form" method="post" hidden>
+        <h2>Create an organization</h2>
+        <p class="muted small">You become its first admin and can invite colleagues afterwards.</p>
+        <label class="field" for="register-tenant">Organization name</label>
+        <input id="register-tenant" name="tenant_name" type="text" autocomplete="organization" minlength="2" maxlength="120" required>
+        <label class="field" for="register-name">Your name</label>
+        <input id="register-name" name="full_name" type="text" autocomplete="name" maxlength="120" required>
+        <label class="field" for="register-email">Email</label>
+        <input id="register-email" name="email" type="email" autocomplete="email" maxlength="254" required>
+        <label class="field" for="register-password">Password</label>
+        <input id="register-password" name="password" type="password" autocomplete="new-password" maxlength="256" required aria-describedby="register-password-hint">
+        <p id="register-password-hint" class="hint">At least 10 characters, with a letter and a digit.</p>
+        <p class="form-error" role="alert" hidden></p>
+        <button type="submit" class="btn btn-primary btn-block">Create organization</button>
+        <p class="form-switch">Already have an account? <button type="button" id="show-login" class="link-btn">Log in</button></p>
+      </form>
+    </div>
+  </main>
+
+  <!-- ============ App view: sidebar (chats, documents, admin) + chat ============ -->
+  <div id="app-view" class="app-view" hidden>
+    <aside id="sidebar" class="sidebar" aria-label="Chats, documents and administration">
+      <header class="sidebar-header">
+        <div class="brand"><span class="logo" aria-hidden="true">D</span><span class="brand-name">DocMind</span></div>
+        <button id="sidebar-close" type="button" class="icon-btn mobile-only" aria-label="Close the menu">&times;</button>
+      </header>
+
+      <div class="sidebar-scroll">
+        <section class="panel" aria-labelledby="sessions-title">
+          <div class="panel-head">
+            <h2 id="sessions-title">Chats</h2>
+            <button id="new-chat-btn" type="button" class="btn btn-small">New chat</button>
+          </div>
+          <ul id="session-list" class="item-list" aria-label="Past chats"></ul>
+        </section>
+
+        <section class="panel" aria-labelledby="documents-title">
+          <div class="panel-head">
+            <h2 id="documents-title">Documents</h2>
+            <span id="doc-scope" class="muted small"></span>
+          </div>
+          <div id="upload-zone" class="drop-zone admin-only" role="button" tabindex="0" aria-describedby="upload-hint">
+            <p><strong>Drop files here</strong> or click to choose</p>
+            <p id="upload-hint" class="muted small">PDF, DOCX, Markdown or plain text</p>
+            <input id="file-input" type="file" multiple accept=".pdf,.docx,.md,.markdown,.txt" hidden>
+          </div>
+          <ul id="job-list" class="item-list" aria-label="Uploads in progress"></ul>
+          <ul id="document-list" class="item-list" aria-label="Documents"></ul>
+        </section>
+
+        <section id="admin-panel" class="panel admin-only" aria-labelledby="admin-title">
+          <div class="panel-head">
+            <h2 id="admin-title">Admin</h2>
+          </div>
+          <h3 class="panel-subhead">Users</h3>
+          <ul id="user-list" class="item-list" aria-label="Users"></ul>
+          <details class="disclosure">
+            <summary>Add a user</summary>
+            <form id="create-user-form" class="form form-compact" method="post">
+              <label class="field" for="new-user-email">Email</label>
+              <input id="new-user-email" name="email" type="email" autocomplete="off" maxlength="254" required>
+              <label class="field" for="new-user-name">Full name</label>
+              <input id="new-user-name" name="full_name" type="text" autocomplete="off" maxlength="120" required>
+              <label class="field" for="new-user-password">Temporary password</label>
+              <input id="new-user-password" name="password" type="password" autocomplete="new-password" maxlength="256" required>
+              <label class="field" for="new-user-role">Role</label>
+              <select id="new-user-role" name="role">
+                <option value="member" selected>Member</option>
+                <option value="admin">Admin</option>
+              </select>
+              <p class="form-error" role="alert" hidden></p>
+              <button type="submit" class="btn btn-primary btn-small">Add user</button>
+            </form>
+          </details>
+          <h3 class="panel-subhead">Answer cache</h3>
+          <button id="clear-cache-btn" type="button" class="btn btn-small btn-danger">Clear cache</button>
+        </section>
+      </div>
+
+      <footer class="sidebar-footer">
+        <div class="user-card">
+          <div id="user-name" class="user-name"></div>
+          <div class="muted small"><span id="tenant-name"></span> &middot; <span id="user-role"></span></div>
+        </div>
+        <button id="logout-btn" type="button" class="btn btn-small btn-ghost">Log out</button>
+      </footer>
+    </aside>
+    <div id="sidebar-backdrop" class="sidebar-backdrop mobile-only" hidden></div>
+
+    <main class="chat" aria-label="Chat">
+      <header class="chat-header">
+        <button id="sidebar-open" type="button" class="icon-btn mobile-only" aria-label="Open the menu">&#9776;</button>
+        <h2 id="chat-title" class="chat-title">New chat</h2>
+      </header>
+
+      <div id="messages" class="messages">
+        <div id="empty-state" class="empty-state">
+          <h3>Ask about your documents</h3>
+          <p class="muted">Answers cite their sources as [1], [2]&hellip; Click a citation to see the passage it came from.</p>
+        </div>
+      </div>
+
+      <form id="chat-form" class="composer" method="post">
+        <label for="chat-input" class="visually-hidden">Your question</label>
+        <textarea id="chat-input" name="message" rows="1" maxlength="4000" placeholder="Ask a question&hellip;" required></textarea>
+        <button id="stop-btn" type="button" class="btn btn-ghost" hidden>Stop</button>
+        <button id="send-btn" type="submit" class="btn btn-primary">Send</button>
+      </form>
+    </main>
+  </div>
 </body>
 </html>
