@@ -1,0 +1,9 @@
+# common base
+fastapi==0.163.1
+uvicorn[standard]==0.54.0
+pydantic-settings==2.16.3
+pyjwt[crypto]==2.15.1
+httpx==0.28.1
+# retrieval
+qdrant-client==1.20.0
+fastembed==0.9.1

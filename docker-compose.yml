@@ -74,6 +74,25 @@ services:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
     restart: unless-stopped
 
+  retrieval:
+    build: { context: ., dockerfile: services/retrieval/Dockerfile }
+    env_file: .env
+    environment:
+      SERVICE_NAME: retrieval
+      QDRANT_URL: http://qdrant:6333
+      AUTH_JWKS_URL: http://auth:8003/.well-known/jwks.json
+      MODEL_CACHE: /models
+    volumes: [models:/models]
+    ports: ["127.0.0.1:8002:8002"]
+    depends_on:
+      ingestion: { condition: service_healthy }   # models already downloaded, collection created
+      auth: { condition: service_healthy }
+    healthcheck:
+      <<: *health
+      start_period: 120s
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/health')"]
+    restart: unless-stopped
+
 volumes:
   postgres_data:
   redis_data:

@@ -2230,7 +2230,7 @@ Claude ticks a box when a step's tests pass; you confirm it with the "Done when"
 - [x] 3.2 Parsers and chunker
 - [x] 3.3 Indexer, pipeline and job recovery
 - [x] 3.4 Documents API
-- [ ] 4.1 Retrieval skeleton and fusion
+- [x] 4.1 Retrieval skeleton and fusion
 - [ ] 4.2 Hybrid search API
 - [ ] 4.3 Semantic cache
 - [ ] 5.1 Gateway skeleton, service clients and middleware
@@ -2311,4 +2311,9 @@ Design decisions made in this spec. Claude appends new rows when a step forces a
 | 2026-11-29 | 3.4 | Upload details: `markdown` is stored as `file_type = "md"`; the same file twice in one request yields one document and one job; a re-upload resets `error` and `uploaded_by`; `safe_filename` keeps the extension when truncating to 255 | §4.1 lists `md`; avoids duplicate jobs; truncation must not change the file type. |
 | 2026-11-29 | 3.4 | A token whose `tid`/`sub` is not a UUID gets 401 in ingestion | Auth only issues UUIDs; anything else is not a valid DocMind token. |
 | 2026-11-29 | 3.4 | Cache invalidation stays inline (before the 204), as specified, although it adds ~4 s per delete while the retrieval service does not exist (Docker DNS takes ~4 s to fail for `retrieval`) | Inline keeps "delete, then ask again" deterministic (the smoke test relies on it); the delay disappears once retrieval runs (Phase 4). |
+| 2026-12-02 | 3.4 | Upload field `files` gets `json_schema_extra={"items": {"type": "string", "format": "binary"}}` | FastAPI's OpenAPI 3.1 output uses only `contentMediaType`, which Swagger UI renders as text boxes for a list of files; with `format: binary` each item gets a file picker. |
+| 2026-12-02 | 4.1 | The 4.1 lifespan does not call `reranker()` yet (it lives in `search.py`, created in 4.2); Step 4.2 adds it | Keeps to "only this step"; the reranker download moves to 4.2. |
+| 2026-12-02 | 4.1 | Retrieval `GET /health` returns `{"status": "ok", "qdrant": "ok"\|"down"}`, 503 when down; startup/health tests live in `tests/integration/test_retrieval_api.py` (4.2 extends it) | Same shape as the other services; §6.4 names the check but no body. |
+| 2026-12-02 | 4.1 | `reciprocal_rank_fusion`: an item repeated in one list counts once (best rank); ties keep first-seen order; `dedupe_queries` also collapses inner whitespace in the kept query | Deterministic results; whitespace-only differences are not new queries. |
+| 2026-12-02 | 4.1 | Search/cache request strings are capped (queries 2000, doc IDs 64, answers 50 000 chars, ≤ 50 sources) | Bounds memory and embedding work per request. |
 | 2026-11-24 | 2.4 | Known property, not changed: a demoted or deactivated user's existing **access** token keeps its old role until it expires (≤ 15 min); refresh tokens are revoked at once | Access tokens are stateless JWTs verified by every service without calling auth; the short TTL bounds the window. |
