@@ -231,4 +231,15 @@ def test_the_spec_functions_are_exported() -> None:
         "setAccessToken", "getAccessToken", "refreshAccessToken", "apiFetch", "apiJson",
         "streamChat", "parseSSEBlock", "ApiError",
     } <= exported["api.js"]  # fmt: skip
-    assert {"boot", "showAuth"} <= exported["app.js"]
+    assert {
+        "showLogin", "showRegister", "login", "register", "logout", "restoreSession", "getCurrentUser",
+    } <= exported["auth.js"]  # fmt: skip
+    assert {"boot", "showApp", "showAuth"} <= exported["app.js"]
+
+
+def test_every_id_the_js_looks_up_exists_in_index(page: _Page) -> None:
+    # $("#login-form") on a missing id returns null and fails only at run time, in the browser
+    ids = {attrs.get("id") for _, attrs in page.tags}
+    for js in JS_FILES:
+        wanted = set(re.findall(r"""\$\$?\(\s*["']#([\w-]+)""", js.read_text(encoding="utf-8")))
+        assert wanted <= ids, f"{js.name} looks up missing ids: {sorted(wanted - ids)}"
