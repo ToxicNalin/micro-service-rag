@@ -2241,7 +2241,7 @@ Claude ticks a box when a step's tests pass; you confirm it with the "Done when"
 - [x] 5.4 LLM providers, prompts, planner and citations
 - [x] 5.5 Memory, sessions and rate limiting
 - [x] 5.6 Chat pipeline with semantic cache
-- [ ] 5.7 Smoke test against the running stack
+- [x] 5.7 Smoke test against the running stack
 - [ ] 6.1 Shell, styles, vendored libraries and API client
 - [ ] 6.2 Login and registration
 - [ ] 6.3 Documents panel
@@ -2355,3 +2355,5 @@ Design decisions made in this spec. Claude appends new rows when a step forces a
 | 2026-12-02 | 5.6 | If something fails after `/api/chat` has started streaming, the stream ends with an `error` event: Redis or an internal service → code `upstream` ("A required service is unavailable"); anything else → code `internal` ("Something went wrong", logged with the traceback). `/api/ask` lets these reach the app's handlers (503/500) | Response headers are already sent, so the error must travel in the stream; §7.3 lists `upstream` and `llm`, and `internal` covers bugs. |
 | 2026-12-02 | 5.6 | The gateway logs a warning at startup when `LLM_PROVIDER=anthropic` and `ANTHROPIC_API_KEY` is empty; `GET /api/sessions` now uses `SessionOut` as its response model | Without a key the SDK raises `TypeError: Could not resolve authentication method`, which looked like a bug in the logs. |
 | 2026-12-02 | 5.6 | Live check without an LLM key: planner fallback → real hybrid search (Warranty section first) → `llm` error event; `/api/ask` → 502; an answer seeded through retrieval's `/cache/store` was served to a paraphrase in a new session with `cached: true` in 67 ms; a fake key gives 401 for both models (`complete` and `stream`), so the SDK accepts the request shape | The real-answer "Done when" checks need a key. |
+| 2026-12-02 | 5.7 | `smoke_test.py` checks `/health` first, uses a random password per run and a new `session_id` for every question, also requires `cached == false` for tenant B, prints the first vs cached `total_ms`, and stops with "could not continue" (exit 1) when a step the rest depends on fails, e.g. `/api/ask` → 502 without an LLM key | Clear output for the common failure (no key); no hard-coded password; isolation must hold for the cache as well as for search. |
+| 2026-12-02 | 5.7 | Verified without an LLM key: a temporary host-side gateway (port 8010) using the real auth, ingestion, retrieval and Redis plus a fake OpenAI-compatible model that answers only from the sources → all 7 checks PASS (first answer 494 ms, cached 32 ms); with a fake model that leaks the fact, the isolation check FAILs and the exit code is 1. Against the real gateway without a key: setup passes, then `ask returned 502` | The real "Done when" run needs a key; this proves the script's logic and that it can fail. |
