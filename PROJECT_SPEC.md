@@ -2239,7 +2239,7 @@ Claude ticks a box when a step's tests pass; you confirm it with the "Done when"
 - [x] 5.2 Auth routes, refresh cookie and user management
 - [x] 5.3 Documents proxy
 - [x] 5.4 LLM providers, prompts, planner and citations
-- [ ] 5.5 Memory, sessions and rate limiting
+- [x] 5.5 Memory, sessions and rate limiting
 - [ ] 5.6 Chat pipeline with semantic cache
 - [ ] 5.7 Smoke test against the running stack
 - [ ] 6.1 Shell, styles, vendored libraries and API client
@@ -2345,3 +2345,7 @@ Design decisions made in this spec. Claude appends new rows when a step forces a
 | 2026-12-02 | 5.4 | `format_sources` also neutralizes `<source`, `</source`, `<sources` and `</sources` inside document text (`<` → `&lt;`), leaves out `page`/`section` when missing, cuts the last source that fits with ` …` (only if at least 200 characters fit) and uses `text` when there is no `context` | A document can't close our wrapper and pose as a new source (I9); the rest of the text stays readable (no full HTML escaping of code like `a < b`). |
 | 2026-12-02 | 5.4 | The planner gets the recent turns and the latest message as one user message (`<conversation>…</conversation>`, `<latest_message>…</latest_message>`), not as chat turns; `parse_plan` treats a missing `sub_queries` as `[]` and strips, de-duplicates and drops empty sub-queries | The model must return a plan, not continue the chat, and stored history may start with an assistant turn. |
 | 2026-12-02 | 5.4 | `cited_indices` also reads grouped citations like `[1, 3]`; `OpenAICompatibleLLM` sends `max_tokens` | Models sometimes group citations even when asked for `[1][3]`. `max_tokens` is the field every OpenAI-compatible server (Groq, Together, Ollama) accepts. |
+| 2026-12-02 | 5.5 | All chat times (`ts`, `created_at`, `updated_at`, the sorted-set score) are unix seconds to the millisecond; `list_sessions` reports the score as `updated_at`; the title collapses whitespace before the 60-character cut and, like `created_at`, is set once (`HSETNX`) | One unit everywhere, matching §4.3's score; `formatDate(ts)` in Step 6.4 multiplies by 1000. A multi-line first question still makes a one-line title. |
+| 2026-12-02 | 5.5 | Session IDs are checked against `^[A-Za-z0-9_-]{1,64}$` on the routes (422) and again inside `ChatMemory`'s key builders (`ValueError`) | Keys are built only from the Principal plus a safe ID, so no input can reach another user's keys (I5). |
+| 2026-12-02 | 5.5 | `DELETE /api/sessions/{id}` answers 204 even when the session doesn't exist | It only ever touches the caller's own keys, so idempotent delete leaks nothing. |
+| 2026-12-02 | 5.5 | Any `RedisError` during a request becomes 503 `redis unavailable` (app-wide handler); `user_rate_limit` shares the login limiter's fail-closed check | Chat memory and rate limits need Redis; an outage is reported like any other unavailable dependency, never as unlimited access. |

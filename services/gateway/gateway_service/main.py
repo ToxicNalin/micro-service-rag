@@ -12,14 +12,16 @@ import redis.asyncio as redis_asyncio
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from redis.exceptions import RedisError
 
 from common.logging import RequestIdMiddleware, configure_logging, unhandled_exception_handler
 from common.security import get_verifier
 from common.settings import check_production_secrets
 from gateway_service.clients import ServiceClients, UpstreamError
 from gateway_service.config import Settings, get_settings
+from gateway_service.memory import ChatMemory
 from gateway_service.middleware import SecurityHeadersMiddleware, security_headers_for
-from gateway_service.routers import auth, documents, health, users
+from gateway_service.routers import auth, documents, health, sessions, users
 
 log = logging.getLogger("gateway_service")
 
@@ -56,12 +58,13 @@ async def _warm_jwks() -> None:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Create the service clients and Redis client, warm the JWKS; close them on shutdown."""
+    """Create the service clients, the Redis client and chat memory, warm the JWKS; close them on shutdown."""
     settings = get_settings()
     check_production_secrets(settings)
     app.state.settings = settings
     app.state.clients = build_clients(settings)
     app.state.redis = build_redis(settings)
+    app.state.memory = ChatMemory(app.state.redis, settings.history_max_messages)
     await _warm_jwks()
     log.info("gateway starting", extra={"environment": settings.environment})
     try:
@@ -75,6 +78,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 async def _upstream_error(request: Request, exc: Exception) -> JSONResponse:
     service = getattr(exc, "service", "upstream")
     return JSONResponse({"detail": f"{service} unavailable"}, status_code=503)
+
+
+async def _redis_error(request: Request, exc: Exception) -> JSONResponse:
+    # chat memory and rate limits live in Redis: an outage is a 503, like any other unavailable dependency
+    log.warning("redis unavailable", extra={"error": type(exc).__name__, "path": request.url.path})
+    return JSONResponse({"detail": "redis unavailable"}, status_code=503)
 
 
 async def _unhandled_error(request: Request, exc: Exception) -> Response:
@@ -92,11 +101,13 @@ def create_app() -> FastAPI:
     app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(RequestIdMiddleware)
     app.add_exception_handler(UpstreamError, _upstream_error)
+    app.add_exception_handler(RedisError, _redis_error)
     app.add_exception_handler(Exception, _unhandled_error)
     app.include_router(health.router)
     app.include_router(auth.router)
     app.include_router(users.router)
     app.include_router(documents.router)
+    app.include_router(sessions.router)
 
     static_dir = Path(os.getenv("STATIC_DIR", "static"))
     if static_dir.is_dir():  # mounted last, so every API route wins over a file path

@@ -3,10 +3,11 @@
 import logging
 import time
 
-from fastapi import HTTPException, Request, status
+from fastapi import Depends, HTTPException, Request, status
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
+from common.security import Principal, get_principal
 from gateway_service.clients import UpstreamError
 from gateway_service.config import get_settings
 
@@ -39,20 +40,38 @@ def client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
+async def _check(request: Request, key_prefix: str, limit: int) -> tuple[bool, int]:
+    """hit() on the app's Redis. If Redis is down the limiter fails closed: 503, never unlimited access."""
+    try:
+        return await hit(request.app.state.redis, key_prefix, limit)
+    except (RedisError, OSError) as exc:
+        log.warning("rate limiter unavailable", extra={"error": type(exc).__name__})
+        raise UpstreamError("redis") from exc
+
+
+def _too_many(detail: str, retry_after: int) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        detail=detail,
+        headers={"Retry-After": str(retry_after)},
+    )
+
+
+async def user_rate_limit(request: Request, principal: Principal = Depends(get_principal)) -> Principal:
+    """Dependency for chat and ask: at most `rate_limit_per_minute` requests per user; else 429."""
+    allowed, retry_after = await _check(
+        request, f"rl:user:{principal.user_id}", get_settings().rate_limit_per_minute
+    )
+    if not allowed:
+        log.warning("user rate limit hit", extra={"user_id": principal.user_id})
+        raise _too_many("too many requests, try again in a moment", retry_after)
+    return principal
+
+
 async def login_rate_limit(request: Request) -> None:
     """Dependency for login and register: at most `login_rate_limit_per_minute` attempts per IP; else 429."""
     ip = client_ip(request)
-    try:
-        allowed, retry_after = await hit(
-            request.app.state.redis, f"rl:login:{ip}", get_settings().login_rate_limit_per_minute
-        )
-    except (RedisError, OSError) as exc:  # fail closed: no brute-force protection, no login
-        log.warning("rate limiter unavailable", extra={"error": type(exc).__name__})
-        raise UpstreamError("redis") from exc
+    allowed, retry_after = await _check(request, f"rl:login:{ip}", get_settings().login_rate_limit_per_minute)
     if not allowed:
         log.warning("login rate limit hit", extra={"client_ip": ip})
-        raise HTTPException(
-            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-            detail="too many attempts, try again later",
-            headers={"Retry-After": str(retry_after)},
-        )
+        raise _too_many("too many attempts, try again later", retry_after)
