@@ -2237,7 +2237,7 @@ Claude ticks a box when a step's tests pass; you confirm it with the "Done when"
 - [x] 4.3 Semantic cache
 - [x] 5.1 Gateway skeleton, service clients and middleware
 - [x] 5.2 Auth routes, refresh cookie and user management
-- [ ] 5.3 Documents proxy
+- [x] 5.3 Documents proxy
 - [ ] 5.4 LLM providers, prompts, planner and citations
 - [ ] 5.5 Memory, sessions and rate limiting
 - [ ] 5.6 Chat pipeline with semantic cache
@@ -2337,3 +2337,5 @@ Design decisions made in this spec. Claude appends new rows when a step forces a
 | 2026-12-02 | 5.2 | `hit` runs `INCR` + `EXPIRE … NX` in one `MULTI`; `login_rate_limit` also sends `Retry-After`; register and login share `rl:login:{ip}`; if Redis is down the limiter fails closed (503 `redis unavailable`); `ratelimit._now()` lets tests pin the window | No counter can be left without a TTL; §7.1 lists `Retry-After` for every 429; no login without brute-force protection. |
 | 2026-12-02 | 5.2 | The gateway forwards the browser's `User-Agent` (and the peer IP as `X-Forwarded-For`) to auth on every auth call | Auth stores both with each refresh token (it truncates the UA to 255). |
 | 2026-12-02 | 5.2 | Live: on Docker Desktop the gateway sees every client as `172.18.0.1`, so the per-IP login limit is shared by the whole PC | Docker Desktop's port forwarding hides the source IP. Fine for local use; behind a reverse proxy, uvicorn's `--proxy-headers --forwarded-allow-ips` would be needed (Step 7.3). |
+| 2026-12-02 | 5.3 | The upload reads every file (1 MB chunks, 413 as soon as one exceeds `max_upload_mb`) before forwarding anything; filenames and content types are forwarded unchanged; the upload route uses the same `format: binary` schema fix as ingestion; ID path params are `uuid.UUID` | All-or-nothing like ingestion: one oversized file rejects the request without an upstream call. Ingestion sanitizes filenames itself. Swagger needs the fix to show file pickers. UUIDs keep the forwarded paths fixed. |
+| 2026-12-02 | 5.3 | Known limit, not changed: the gateway holds a whole upload in memory, there is no cap on the number of files per request, and Starlette receives the full body (spooled to disk) before the 413 | The spec reads each file into memory. A total request-size cap (e.g. a `Content-Length` check) is a candidate for Step 7.3. |
