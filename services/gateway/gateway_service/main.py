@@ -19,7 +19,7 @@ from common.settings import check_production_secrets
 from gateway_service.clients import ServiceClients, UpstreamError
 from gateway_service.config import Settings, get_settings
 from gateway_service.middleware import SecurityHeadersMiddleware, security_headers_for
-from gateway_service.routers import health
+from gateway_service.routers import auth, health, users
 
 log = logging.getLogger("gateway_service")
 
@@ -94,6 +94,8 @@ def create_app() -> FastAPI:
     app.add_exception_handler(UpstreamError, _upstream_error)
     app.add_exception_handler(Exception, _unhandled_error)
     app.include_router(health.router)
+    app.include_router(auth.router)
+    app.include_router(users.router)
 
     static_dir = Path(os.getenv("STATIC_DIR", "static"))
     if static_dir.is_dir():  # mounted last, so every API route wins over a file path

@@ -2210,6 +2210,8 @@ If sound only plays in one ear, check that the balance setting in the app is cen
 | RAGAS warns that `evaluate()` is deprecated | Something calls `ragas.evaluate()`. Use `metric.ascore()` as in Step 8.2. |
 | A Qdrant error mentions `idf` | The Qdrant server is older than 1.19. Use image `v1.20.0`, or set `PER_TENANT_IDF=false` (BM25 statistics are then shared across tenants). |
 | A cached answer looks wrong | Raise `SEMANTIC_CACHE_THRESHOLD` (e.g. 0.97), or use **Clear cache** as an admin. Check the retrieval logs for the invalidate call after uploads. |
+| Tests fail at random with `argon2 ... HashingError: Memory allocation error` or `OpenBLAS error: Memory allocation still failed` | Windows has run out of commit memory (RAM + page file). Close browser tabs and other apps (Task Manager → Performance → Memory → *Committed*), or lower `memory=` in `.wslconfig`. Each Argon2 hash needs about 64 MB. |
+| Login says 429 after a few attempts from different browsers | On Docker Desktop the gateway sees every client as the Docker network's gateway IP (e.g. `172.18.0.1`), so the per-IP login limit is shared by the whole PC. Wait for `Retry-After` seconds. |
 
 ---
 
@@ -2234,7 +2236,7 @@ Claude ticks a box when a step's tests pass; you confirm it with the "Done when"
 - [x] 4.2 Hybrid search API
 - [x] 4.3 Semantic cache
 - [x] 5.1 Gateway skeleton, service clients and middleware
-- [ ] 5.2 Auth routes, refresh cookie and user management
+- [x] 5.2 Auth routes, refresh cookie and user management
 - [ ] 5.3 Documents proxy
 - [ ] 5.4 LLM providers, prompts, planner and citations
 - [ ] 5.5 Memory, sessions and rate limiting
@@ -2328,3 +2330,10 @@ Design decisions made in this spec. Claude appends new rows when a step forces a
 | 2026-12-02 | 5.1 | JWKS warm-up retries 10× every 2 s, then the gateway starts anyway (keys are fetched on first use); `/health` checks all upstreams and Redis in parallel with a 5 s timeout each | A slow auth start must not crash-loop the gateway; health stays fast. |
 | 2026-12-02 | 5.1 | The `fake_redis` fixture (listed for 5.5) was added now, as a plain fixture returning `fakeredis.FakeAsyncRedis(decode_responses=True)` | `/health` pings Redis; a sync fixture works with `TestClient`'s own event loop. |
 | 2026-11-24 | 2.4 | Known property, not changed: a demoted or deactivated user's existing **access** token keeps its old role until it expires (≤ 15 min); refresh tokens are revoked at once | Access tokens are stateless JWTs verified by every service without calling auth; the short TTL bounds the window. |
+| 2026-12-02 | 5.2 | The gateway's request bodies are thin Pydantic models inside `routers/auth.py` and `routers/users.py` (field names and types, `extra="forbid"`, `role` as `Literal["member","admin"]`); `user_id` path params are `uuid.UUID` | Swagger shows the fields and a stray `tenant_id` is a 422 at the edge (I1); auth stays the single owner of the value rules (lengths, email format, password strength); `schemas.py` belongs to Step 5.6. A UUID path param also stops `..` tricks in the forwarded path. |
+| 2026-12-02 | 5.2 | Token responses (`register`, `login`, `refresh`) carry `Cache-Control: no-store`; the cookie's `Max-Age` is the gateway's `refresh_token_ttl_days` | RFC 6749 §5.1: token responses must not be cached. |
+| 2026-12-02 | 5.2 | `/api/auth/refresh`: any 4xx from auth → 401 and the cookie is cleared; only auth's 401 `detail` is relayed (otherwise `"invalid refresh token"`); a 5xx keeps the cookie | Auth's 422 would echo the cookie value into a JS-readable body; a transient outage must not log the user out. |
+| 2026-12-02 | 5.2 | `logout` always answers 204 and clears the cookie, even if auth is unreachable (logged as a warning; that token stays valid until it expires) | Logging out must always work in the browser; the httpOnly cookie is gone either way. |
+| 2026-12-02 | 5.2 | `hit` runs `INCR` + `EXPIRE … NX` in one `MULTI`; `login_rate_limit` also sends `Retry-After`; register and login share `rl:login:{ip}`; if Redis is down the limiter fails closed (503 `redis unavailable`); `ratelimit._now()` lets tests pin the window | No counter can be left without a TTL; §7.1 lists `Retry-After` for every 429; no login without brute-force protection. |
+| 2026-12-02 | 5.2 | The gateway forwards the browser's `User-Agent` (and the peer IP as `X-Forwarded-For`) to auth on every auth call | Auth stores both with each refresh token (it truncates the UA to 255). |
+| 2026-12-02 | 5.2 | Live: on Docker Desktop the gateway sees every client as `172.18.0.1`, so the per-IP login limit is shared by the whole PC | Docker Desktop's port forwarding hides the source IP. Fine for local use; behind a reverse proxy, uvicorn's `--proxy-headers --forwarded-allow-ips` would be needed (Step 7.3). |
