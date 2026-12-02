@@ -20,6 +20,7 @@ from qdrant_client import QdrantClient
 from common import embeddings, vectorstore
 from common.security import JWTVerifier, Principal, set_verifier
 from common.settings import clear_settings_caches
+from retrieval_service import search as retrieval_search
 
 TEST_INTERNAL_TOKEN = "test-internal-token"
 TEST_ISSUER = "docmind-auth"
@@ -48,6 +49,11 @@ def test_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
     monkeypatch.setattr(embeddings, "_dense", _no_real_models)
     monkeypatch.setattr(embeddings, "_sparse", _no_real_models)
+
+    def _no_real_reranker() -> None:
+        raise RuntimeError("the real reranker is disabled in tests; use the fake_reranker fixture")
+
+    monkeypatch.setattr(retrieval_search, "reranker", _no_real_reranker)
     yield
     set_verifier(None)
     clear_settings_caches()
@@ -263,3 +269,28 @@ def qdrant_mem(monkeypatch: pytest.MonkeyPatch) -> Iterator[QdrantClient]:
     vectorstore.ensure_cache_collection(FAKE_DIM)
     yield mem
     mem.close()
+
+
+# ---------- reranker (Step 4.2) ----------
+
+
+class FakeReranker:
+    """Cross-encoder stand-in: the logit is the number of query words found in the document, minus 2."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, list[str]]] = []
+
+    def rerank(self, query: str, documents: Iterable[str], **_: Any) -> Iterator[float]:
+        docs = list(documents)
+        self.calls.append((query, docs))
+        q = set(_tokens(query))
+        for doc in docs:
+            yield float(len(q & set(_tokens(doc)))) - 2.0
+
+
+@pytest.fixture
+def fake_reranker(monkeypatch: pytest.MonkeyPatch) -> FakeReranker:
+    """Patch retrieval_service.search.reranker() with a word-overlap scorer (no model download)."""
+    fake = FakeReranker()
+    monkeypatch.setattr(retrieval_search, "reranker", lambda: fake)
+    return fake

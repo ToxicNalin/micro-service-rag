@@ -12,19 +12,22 @@ from fastapi.responses import JSONResponse
 from common import embeddings, vectorstore
 from common.logging import RequestIdMiddleware, configure_logging, unhandled_exception_handler
 from common.settings import check_production_secrets
+from retrieval_service import search
 from retrieval_service.config import get_settings
+from retrieval_service.routers import search as search_router
 
 log = logging.getLogger("retrieval_service")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Wait for Qdrant, load the embedding models, and make sure both collections exist."""
+    """Wait for Qdrant, load the embedding models and the reranker, and make sure both collections exist."""
     settings = get_settings()
     check_production_secrets(settings)
     await anyio.to_thread.run_sync(vectorstore.wait_for_qdrant)
-    log.info("loading embedding models")
+    log.info("loading embedding models and the reranker (first start downloads the reranker)")
     await anyio.to_thread.run_sync(embeddings.warmup)
+    await anyio.to_thread.run_sync(search.reranker)
     dim = await anyio.to_thread.run_sync(embeddings.dense_dim)
     await anyio.to_thread.run_sync(vectorstore.ensure_chunks_collection, dim)
     await anyio.to_thread.run_sync(vectorstore.ensure_cache_collection, dim)
@@ -56,6 +59,7 @@ def create_app() -> FastAPI:
     app = FastAPI(title="DocMind retrieval", lifespan=lifespan)
     app.add_middleware(RequestIdMiddleware)
     app.add_exception_handler(Exception, unhandled_exception_handler)
+    app.include_router(search_router.router)
 
     @app.get("/health")
     async def health() -> JSONResponse:

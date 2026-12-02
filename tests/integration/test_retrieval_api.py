@@ -15,8 +15,10 @@ from retrieval_service.schemas import CacheStoreRequest, InvalidateRequest, Sear
 
 
 @pytest.fixture
-def retrieval_env(monkeypatch: pytest.MonkeyPatch, fake_embeddings: Any) -> Iterator[QdrantClient]:
-    """Fake models and an EMPTY in-memory Qdrant: startup must create both collections."""
+def retrieval_env(
+    monkeypatch: pytest.MonkeyPatch, fake_embeddings: Any, fake_reranker: Any
+) -> Iterator[QdrantClient]:
+    """Fake models + reranker and an EMPTY in-memory Qdrant: startup must create both collections."""
     retrieval_config.get_settings.cache_clear()
     mem = QdrantClient(":memory:")
     monkeypatch.setattr(vectorstore, "client", lambda: mem)
@@ -129,3 +131,191 @@ def test_invalidate_request_requires_tenant() -> None:
     with pytest.raises(ValueError):
         InvalidateRequest(tenant_id="")
     assert InvalidateRequest(tenant_id="abc").tenant_id == "abc"
+
+
+# ---------- Step 4.2: hybrid search ----------
+
+TENANT_A, TENANT_B, TENANT_EMPTY = "tenant-aaaa", "tenant-bbbb", "tenant-empty"
+MANUAL = """# X200 Manual
+
+## Overview
+The X200 are over-ear wireless headphones with active noise cancellation.
+They weigh 254 grams and fold flat into the included travel case.
+
+## Battery
+The battery lasts about 30 hours with ANC on and 40 hours with ANC off.
+A full charge over USB-C takes 90 minutes.
+A 10-minute quick charge gives 5 hours of playback.
+
+## Warranty
+The X200 comes with a two-year limited warranty covering manufacturing defects.
+Water damage and lost ear cushions are not covered by the warranty.
+To make a warranty claim, email support with your order number.
+
+## Troubleshooting
+If the headphones will not pair, hold the power button for 10 seconds to reset them.
+"""
+PRICING = """# Price list
+The X200 costs 199 euros. Spare ear cushions cost 15 euros per pair.
+Shipping is free for orders above 50 euros.
+"""
+
+
+def _index(tenant: str, doc_id: str, filename: str, text: str, chunk_size: int = 160) -> int:
+    """Index a document exactly as the ingestion service would (chunker -> embeddings -> indexer)."""
+    from common import embeddings
+    from ingestion_service.chunker import build_chunks
+    from ingestion_service.indexer import index_chunks
+    from ingestion_service.parsers import parse
+
+    chunks = build_chunks(parse(filename, text.encode()), filename, chunk_size, 30)
+    dense, sparse = embeddings.embed_passages([c.embed_text for c in chunks])
+    return index_chunks(tenant, doc_id, filename, chunks, dense, sparse)
+
+
+@pytest.fixture
+def search_client(retrieval_client: TestClient, use_local_verifier: Any) -> TestClient:
+    """Retrieval app with tenant A (manual + pricing), tenant B (its own copy of the manual), C (nothing)."""
+    _index(TENANT_A, "doc-a-manual", "manual.md", MANUAL)
+    _index(TENANT_A, "doc-a-pricing", "pricing.md", PRICING)
+    _index(TENANT_B, "doc-b-manual", "manual.md", MANUAL)
+    return retrieval_client
+
+
+def _search(client: TestClient, token: str, **body: Any) -> Any:
+    resp = client.post("/search", json=body, headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+@pytest.fixture
+def tokens(make_token: Any) -> dict[str, str]:
+    return {t: make_token(t, f"user-{t}", "member") for t in (TENANT_A, TENANT_B, TENANT_EMPTY)}
+
+
+def test_answer_chunk_ranks_first(search_client: TestClient, tokens: dict[str, str]) -> None:
+    body = _search(search_client, tokens[TENANT_A], query="How long is the warranty on the X200?")
+    top = body["results"][0]
+    assert "Warranty" in (top["heading"] or "") and "two-year" in top["context"]
+    assert top["source"] == "manual.md" and top["doc_id"] == "doc-a-manual"
+    assert 0.0 <= top["relevance"] <= 1.0
+    assert [r["relevance"] for r in body["results"]] == sorted(
+        (r["relevance"] for r in body["results"]), reverse=True
+    )
+    assert set(body["timings"]) >= {"search_ms", "rerank_ms", "expand_ms", "total_ms"}
+
+
+def test_reranker_scores_against_original_question(
+    search_client: TestClient, tokens: dict[str, str], fake_reranker: Any
+) -> None:
+    _search(search_client, tokens[TENANT_A], query="battery hours", sub_queries=["quick charge"])
+    (query, docs), *_ = fake_reranker.calls
+    assert query == "battery hours"  # sub-queries widen recall, but ranking uses the user's question
+    assert all(d.startswith("[") for d in docs)  # embed_text (with its [file › heading] header) is scored
+
+
+def test_doc_ids_restrict_results(search_client: TestClient, tokens: dict[str, str]) -> None:
+    body = _search(search_client, tokens[TENANT_A], query="warranty claim", doc_ids=["doc-a-pricing"])
+    assert body["results"] and {r["doc_id"] for r in body["results"]} == {"doc-a-pricing"}
+    assert (
+        _search(search_client, tokens[TENANT_A], query="warranty", doc_ids=["no-such-doc"])["results"] == []
+    )
+    assert _search(search_client, tokens[TENANT_A], query="warranty", doc_ids=[])["results"] == []
+
+
+def test_expand_neighbors_returns_longer_context(search_client: TestClient, tokens: dict[str, str]) -> None:
+    on = _search(search_client, tokens[TENANT_A], query="quick charge playback", top_k=3)["results"]
+    off = _search(
+        search_client, tokens[TENANT_A], query="quick charge playback", top_k=3, expand_neighbors=False
+    )
+    assert all(r["context"] == r["text"] for r in off["results"])
+    expanded = [r for r in on if len(r["context"]) > len(r["text"])]
+    assert expanded, "neighbour expansion should add surrounding chunks"
+    r = expanded[0]
+    assert r["text"] in r["context"]
+    # the chunker's overlap must not be repeated where neighbours are stitched together
+    for sentence in ("A full charge over USB-C takes 90 minutes.", "The X200 comes with a two-year"):
+        assert r["context"].count(sentence) <= 1
+
+
+def test_tenant_without_documents_gets_nothing(search_client: TestClient, tokens: dict[str, str]) -> None:
+    body = _search(search_client, tokens[TENANT_EMPTY], query="How long is the warranty on the X200?")
+    assert body["results"] == []
+
+
+def test_tenant_b_never_sees_tenant_a_chunks(search_client: TestClient, tokens: dict[str, str]) -> None:
+    """Both tenants hold the exact same manual; the exact same query must stay inside each tenant."""
+    query = "The X200 comes with a two-year limited warranty covering manufacturing defects."
+    a = _search(search_client, tokens[TENANT_A], query=query, top_k=20)["results"]
+    b = _search(search_client, tokens[TENANT_B], query=query, top_k=20)["results"]
+    assert a and b
+    assert {r["doc_id"] for r in a} <= {"doc-a-manual", "doc-a-pricing"}
+    assert {r["doc_id"] for r in b} == {"doc-b-manual"}
+    assert not {r["id"] for r in a} & {r["id"] for r in b}
+    # even naming A's document explicitly does not let B reach it
+    assert _search(search_client, tokens[TENANT_B], query=query, doc_ids=["doc-a-manual"])["results"] == []
+
+
+def test_rerank_off(search_client: TestClient, tokens: dict[str, str], fake_reranker: Any) -> None:
+    body = _search(search_client, tokens[TENANT_A], query="warranty", rerank=False)
+    assert body["results"] and all(r["relevance"] is None for r in body["results"])
+    assert [r["fused_score"] for r in body["results"]] == sorted(
+        (r["fused_score"] for r in body["results"]), reverse=True
+    )
+    assert fake_reranker.calls == []
+
+
+def test_min_relevance_and_top_k(search_client: TestClient, tokens: dict[str, str]) -> None:
+    all_hits = _search(search_client, tokens[TENANT_A], query="warranty claim order number", top_k=20)[
+        "results"
+    ]
+    strict = _search(search_client, tokens[TENANT_A], query="warranty claim order number", min_relevance=0.7)
+    assert all(r["relevance"] >= 0.7 for r in strict["results"])
+    assert len(strict["results"]) < len(all_hits)
+    assert len(_search(search_client, tokens[TENANT_A], query="warranty", top_k=2)["results"]) == 2
+
+
+def test_sub_queries_are_deduplicated_and_widen_recall(
+    search_client: TestClient, tokens: dict[str, str]
+) -> None:
+    body = _search(
+        search_client,
+        tokens[TENANT_A],
+        query="warranty",
+        sub_queries=["Warranty ", "price of spare ear cushions"],
+        top_k=20,
+    )
+    assert body["queries"] == ["warranty", "price of spare ear cushions"]
+    assert {"doc-a-manual", "doc-a-pricing"} <= {r["doc_id"] for r in body["results"]}
+
+
+def test_missing_collection_gives_empty_results(
+    search_client: TestClient, tokens: dict[str, str], retrieval_env: QdrantClient
+) -> None:
+    retrieval_env.delete_collection("documents")
+    assert _search(search_client, tokens[TENANT_A], query="warranty")["results"] == []
+
+
+def test_search_requires_token_and_rejects_tenant_in_body(
+    search_client: TestClient, tokens: dict[str, str]
+) -> None:
+    assert search_client.post("/search", json={"query": "warranty"}).status_code == 401
+    resp = search_client.post(
+        "/search",
+        json={"query": "warranty", "tenant_id": TENANT_B},
+        headers={"Authorization": f"Bearer {tokens[TENANT_A]}"},
+    )
+    assert resp.status_code == 422
+
+
+def test_join_neighbours_removes_overlap() -> None:
+    from retrieval_service.search import _join_neighbours
+
+    first = "Alpha beta gamma delta epsilon zeta eta theta iota kappa."
+    second = "eta theta iota kappa. Lambda mu nu xi omicron."  # starts with the end of `first`
+    assert (
+        _join_neighbours([first, second])
+        == "Alpha beta gamma delta epsilon zeta eta theta iota kappa. Lambda mu nu xi omicron."
+    )
+    assert _join_neighbours(["One part.", "Two part."]) == "One part.\nTwo part."
+    assert _join_neighbours([]) == ""
