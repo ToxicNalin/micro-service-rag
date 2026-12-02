@@ -21,3 +21,4 @@ ruff==0.17.5
 -r services/auth/requirements.txt
 -r services/ingestion/requirements.txt
 -r services/retrieval/requirements.txt
+-r services/gateway/requirements.txt

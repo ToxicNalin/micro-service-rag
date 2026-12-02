@@ -93,6 +93,25 @@ services:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8002/health')"]
     restart: unless-stopped
 
+  gateway:
+    build: { context: ., dockerfile: services/gateway/Dockerfile }
+    env_file: .env
+    environment:
+      SERVICE_NAME: gateway
+      REDIS_URL: redis://redis:6379/0
+      AUTH_URL: http://auth:8003
+      INGESTION_URL: http://ingestion:8001
+      RETRIEVAL_URL: http://retrieval:8002
+      AUTH_JWKS_URL: http://auth:8003/.well-known/jwks.json
+      STATIC_DIR: /srv/static
+    ports: ["8000:8000"]              # the only public port: http://localhost:8000
+    depends_on:
+      redis: { condition: service_healthy }
+      auth: { condition: service_healthy }
+      ingestion: { condition: service_healthy }
+      retrieval: { condition: service_healthy }
+    restart: unless-stopped
+
 volumes:
   postgres_data:
   redis_data:

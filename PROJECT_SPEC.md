@@ -2233,7 +2233,7 @@ Claude ticks a box when a step's tests pass; you confirm it with the "Done when"
 - [x] 4.1 Retrieval skeleton and fusion
 - [x] 4.2 Hybrid search API
 - [x] 4.3 Semantic cache
-- [ ] 5.1 Gateway skeleton, service clients and middleware
+- [x] 5.1 Gateway skeleton, service clients and middleware
 - [ ] 5.2 Auth routes, refresh cookie and user management
 - [ ] 5.3 Documents proxy
 - [ ] 5.4 LLM providers, prompts, planner and citations
@@ -2322,4 +2322,9 @@ Design decisions made in this spec. Claude appends new rows when a step forces a
 | 2026-12-02 | 4.3 | `hit_count` is bumped with `set_payload` through a `FilterSelector(tenant_filter(tenant, must=[HasIdCondition]))`, never by bare point ID; `purge_expired()` is the only cross-tenant operation (filters on `expires_at` alone), as §6.4 specifies | Keeps I2 for every per-tenant call; housekeeping needs no tenant. |
 | 2026-12-02 | 4.3 | `digit_tokens` = `[\w.]*\d[\w.]*` on the normalized question, trailing dots stripped; `scope_key([])` is a hash (not `"all"`); a question that normalizes to "" is a miss on lookup and 400 on store | `v1.2`/`x200`/`2023` all count; an empty selection is never "all documents". |
 | 2026-12-02 | 4.3 | Live calibration (bge-small, threshold 0.95): paraphrases scored 0.986–0.994 and hit; "X300" vs a cached "X200" question was blocked by the numbers guard | Confirms the default threshold and the guard on the real model. |
+| 2026-12-02 | 5.1 | `/docs`, `/redoc` and `/docs/*` get a separate CSP that allows `https://cdn.jsdelivr.net` and inline script; every other path keeps §6.5's strict CSP | FastAPI's Swagger page loads its bundle from jsDelivr and starts it inline, so the strict CSP blanks it, and Step 5.2's "Done when" uses the gateway's Swagger. Production could disable the docs pages instead (Step 7.3). |
+| 2026-12-02 | 5.1 | The generic 500 handler also adds the security headers | Starlette runs `Exception` handlers outside all middleware, so `SecurityHeadersMiddleware` never sees those responses. |
+| 2026-12-02 | 5.1 | `main.build_clients(settings)` / `main.build_redis(settings)` factories; `create_app()` reads `STATIC_DIR` with `os.getenv` | Tests swap in an `httpx.MockTransport` and fakeredis without changing `create_app()`'s signature; settings must not be validated at import time. |
+| 2026-12-02 | 5.1 | JWKS warm-up retries 10× every 2 s, then the gateway starts anyway (keys are fetched on first use); `/health` checks all upstreams and Redis in parallel with a 5 s timeout each | A slow auth start must not crash-loop the gateway; health stays fast. |
+| 2026-12-02 | 5.1 | The `fake_redis` fixture (listed for 5.5) was added now, as a plain fixture returning `fakeredis.FakeAsyncRedis(decode_responses=True)` | `/health` pings Redis; a sync fixture works with `TestClient`'s own event loop. |
 | 2026-11-24 | 2.4 | Known property, not changed: a demoted or deactivated user's existing **access** token keeps its old role until it expires (≤ 15 min); refresh tokens are revoked at once | Access tokens are stateless JWTs verified by every service without calling auth; the short TTL bounds the window. |

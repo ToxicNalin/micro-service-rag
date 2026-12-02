@@ -271,6 +271,20 @@ def qdrant_mem(monkeypatch: pytest.MonkeyPatch) -> Iterator[QdrantClient]:
     mem.close()
 
 
+# ---------- Redis (gateway) ----------
+
+
+@pytest.fixture
+def fake_redis() -> Any:
+    """In-memory Redis (fakeredis) with decode_responses=True, like the gateway's real client.
+
+    A plain (sync) fixture: the client connects lazily inside whichever event loop uses it.
+    """
+    import fakeredis
+
+    return fakeredis.FakeAsyncRedis(decode_responses=True)
+
+
 # ---------- reranker (Step 4.2) ----------
 
 

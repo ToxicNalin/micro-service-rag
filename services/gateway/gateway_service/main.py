@@ -1,0 +1,104 @@
+"""Gateway app: the only public entry point. Serves the UI, checks tokens and forwards to the services."""
+
+import asyncio
+import logging
+import os
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+import anyio.to_thread
+import redis.asyncio as redis_asyncio
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+
+from common.logging import RequestIdMiddleware, configure_logging, unhandled_exception_handler
+from common.security import get_verifier
+from common.settings import check_production_secrets
+from gateway_service.clients import ServiceClients, UpstreamError
+from gateway_service.config import Settings, get_settings
+from gateway_service.middleware import SecurityHeadersMiddleware, security_headers_for
+from gateway_service.routers import health
+
+log = logging.getLogger("gateway_service")
+
+JWKS_WARMUP_ATTEMPTS = 10
+JWKS_WARMUP_DELAY_S = 2.0
+
+
+def build_clients(settings: Settings) -> ServiceClients:
+    """Create the internal-service HTTP clients (tests replace this to inject a mock transport)."""
+    return ServiceClients(settings)
+
+
+def build_redis(settings: Settings) -> redis_asyncio.Redis:
+    """Create the Redis client; no connection is made until the first command."""
+    return redis_asyncio.from_url(settings.redis_url, decode_responses=True)
+
+
+async def _warm_jwks() -> None:
+    """Fetch auth's public keys early so the first user request doesn't wait (best effort)."""
+    jwks_client = get_verifier().jwks_client
+    if jwks_client is None:  # a static public key is configured (tests)
+        return
+    for attempt in range(1, JWKS_WARMUP_ATTEMPTS + 1):
+        try:
+            await anyio.to_thread.run_sync(jwks_client.get_jwk_set)
+            log.info("JWKS loaded", extra={"attempt": attempt})
+            return
+        except Exception as exc:
+            log.warning("JWKS not reachable yet", extra={"attempt": attempt, "error": type(exc).__name__})
+            if attempt < JWKS_WARMUP_ATTEMPTS:
+                await asyncio.sleep(JWKS_WARMUP_DELAY_S)
+    log.warning("starting without a warm JWKS cache; keys will be fetched on first use")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Create the service clients and Redis client, warm the JWKS; close them on shutdown."""
+    settings = get_settings()
+    check_production_secrets(settings)
+    app.state.settings = settings
+    app.state.clients = build_clients(settings)
+    app.state.redis = build_redis(settings)
+    await _warm_jwks()
+    log.info("gateway starting", extra={"environment": settings.environment})
+    try:
+        yield
+    finally:
+        await app.state.clients.aclose()
+        await app.state.redis.aclose()
+        log.info("gateway stopping")
+
+
+async def _upstream_error(request: Request, exc: Exception) -> JSONResponse:
+    service = getattr(exc, "service", "upstream")
+    return JSONResponse({"detail": f"{service} unavailable"}, status_code=503)
+
+
+async def _unhandled_error(request: Request, exc: Exception) -> Response:
+    # Starlette runs this handler outside all middleware, so add the security headers here too.
+    response = await unhandled_exception_handler(request, exc)
+    response.headers.update(security_headers_for(request.url.path))
+    return response
+
+
+def create_app() -> FastAPI:
+    """Build the gateway FastAPI app."""
+    # read straight from the environment: settings validation must not run at import time
+    configure_logging(os.getenv("SERVICE_NAME", "gateway"), os.getenv("LOG_LEVEL", "INFO"))
+    app = FastAPI(title="DocMind gateway", lifespan=lifespan)
+    app.add_middleware(SecurityHeadersMiddleware)
+    app.add_middleware(RequestIdMiddleware)
+    app.add_exception_handler(UpstreamError, _upstream_error)
+    app.add_exception_handler(Exception, _unhandled_error)
+    app.include_router(health.router)
+
+    static_dir = Path(os.getenv("STATIC_DIR", "static"))
+    if static_dir.is_dir():  # mounted last, so every API route wins over a file path
+        app.mount("/", StaticFiles(directory=static_dir, html=True), name="static")
+    return app
+
+
+app = create_app()
