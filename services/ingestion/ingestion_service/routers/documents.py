@@ -87,7 +87,9 @@ class _Upload:
 @router.post("/documents", status_code=status.HTTP_202_ACCEPTED)
 async def upload_documents(
     background_tasks: BackgroundTasks,
-    files: list[UploadFile] = File(...),
+    # format=binary makes Swagger UI show a file picker per item (OpenAPI 3.1's contentMediaType alone
+    # renders plain text boxes for a list of files)
+    files: list[UploadFile] = File(..., json_schema_extra={"items": {"type": "string", "format": "binary"}}),
     principal: Principal = Depends(require_admin),
     session: AsyncSession = Depends(get_session),
 ) -> UploadResponse:

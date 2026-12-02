@@ -477,3 +477,14 @@ def test_safe_filename(raw: str, safe: str) -> None:
 def test_safe_filename_truncates_but_keeps_extension() -> None:
     name = safe_filename("x" * 400 + ".docx")
     assert len(name) == 255 and name.endswith(".docx")
+
+
+def test_swagger_shows_file_pickers_for_upload(ingestion_env: str) -> None:
+    """Swagger UI needs format=binary on the array items, or it renders text boxes instead of file pickers."""
+    spec = create_app().openapi()
+    ref = spec["paths"]["/documents"]["post"]["requestBody"]["content"]["multipart/form-data"]["schema"][
+        "$ref"
+    ]
+    files = spec["components"]["schemas"][ref.rsplit("/", 1)[-1]]["properties"]["files"]
+    assert files["type"] == "array"
+    assert files["items"] == {"type": "string", "format": "binary"}
