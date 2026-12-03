@@ -554,8 +554,11 @@ body:not(.is-admin) .admin-only {
 
 .item-meta {
   display: block;
+  overflow: hidden;
   color: var(--text-faint);
   font-size: 0.78rem;
+  text-overflow: ellipsis; /* one line; the full text is in the row's tooltip */
+  white-space: nowrap;
 }
 
 .item-actions {
@@ -603,6 +606,39 @@ body:not(.is-admin) .admin-only {
   padding: 0.4rem 0.5rem;
   color: var(--text-faint);
   font-size: 0.85rem;
+}
+
+/* ---------- admin panel ---------- */
+
+.role-select {
+  flex: none;
+  padding: 0.15rem 0.3rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--bg);
+  cursor: pointer;
+  font-size: 0.8rem;
+}
+
+.role-select:disabled {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+.user-item.inactive .item-main {
+  opacity: 0.5;
+}
+
+.cache-help {
+  margin-bottom: 0.5rem;
+}
+
+.cache-status:empty {
+  display: none;
+}
+
+.cache-status {
+  margin-top: 0.4rem;
 }
 
 /* ---------- upload drop zone ---------- */

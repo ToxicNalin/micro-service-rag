@@ -244,6 +244,9 @@ def test_the_spec_functions_are_exported() -> None:
         "sendMessage", "renderUserMessage", "createBotMessage", "handleEvent", "renderSources", "renderDone",
         "stopGeneration",
     } <= exported["chat.js"]  # fmt: skip
+    assert {
+        "loadUsers", "renderUsers", "createUser", "updateUser", "deactivateUser", "clearCache",
+    } <= exported["admin.js"]  # fmt: skip
     assert {"boot", "showApp", "showAuth"} <= exported["app.js"]
 
 

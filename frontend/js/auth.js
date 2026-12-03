@@ -83,6 +83,17 @@ export async function logout() {
 }
 
 /**
+ * After the user's own role changed: get a token that carries the new role, reload who they are and
+ * fire auth:login, so the app redraws with the right controls. Resolves to the user.
+ */
+export async function reloadCurrentUser() {
+  await refreshAccessToken();
+  const user = await loadCurrentUser();
+  window.dispatchEvent(new CustomEvent("auth:login", { detail: user }));
+  return user;
+}
+
+/**
  * On page load: trade the refresh cookie for an access token, then load the user. Resolves to the
  * user, or null when there is no session (401). Other failures (offline, 503) reject with ApiError.
  */

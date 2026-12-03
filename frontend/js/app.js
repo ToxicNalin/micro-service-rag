@@ -1,5 +1,6 @@
 // Entry point, loaded by index.html as a module: restore the session, then show the app or the
 // login screen; switch views on the auth:login / auth:logout events.
+import { bindAdmin, loadUsers } from "./admin.js";
 import { bindAuthForms, logout, resetAuthForms, restoreSession, showLogin } from "./auth.js";
 import { bindChat, resetConversation } from "./chat.js";
 import { bindDocuments, loadDocuments } from "./documents.js";
@@ -27,8 +28,9 @@ export function showApp(user) {
   $("#auth-view").hidden = true;
   $("#app-view").hidden = false;
   $("#chat-input").focus();
-  loadSessions(); // both show their own error toast
+  loadSessions(); // each shows its own error toast
   loadDocuments();
+  if (isAdmin) loadUsers();
 }
 
 /** Show the login screen; nothing from the previous user stays on the page. */
@@ -94,6 +96,7 @@ export async function boot() {
   bindAuthForms();
   bindDocuments();
   bindSessions();
+  bindAdmin();
   bindShell();
   window.addEventListener("auth:login", (event) => showApp(event.detail));
   window.addEventListener("auth:logout", (event) => {

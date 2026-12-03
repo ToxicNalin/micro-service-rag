@@ -102,7 +102,8 @@
               <label class="field" for="new-user-name">Full name</label>
               <input id="new-user-name" name="full_name" type="text" autocomplete="off" maxlength="120" required>
               <label class="field" for="new-user-password">Temporary password</label>
-              <input id="new-user-password" name="password" type="password" autocomplete="new-password" maxlength="256" required>
+              <input id="new-user-password" name="password" type="password" autocomplete="new-password" maxlength="256" required aria-describedby="new-user-password-hint">
+              <p id="new-user-password-hint" class="hint">At least 10 characters, with a letter and a digit.</p>
               <label class="field" for="new-user-role">Role</label>
               <select id="new-user-role" name="role">
                 <option value="member" selected>Member</option>
@@ -113,7 +114,9 @@
             </form>
           </details>
           <h3 class="panel-subhead">Answer cache</h3>
+          <p class="muted small cache-help">Similar questions are answered from saved answers until a document changes.</p>
           <button id="clear-cache-btn" type="button" class="btn btn-small btn-danger">Clear cache</button>
+          <p id="cache-status" class="muted small cache-status"></p>
         </section>
       </div>
 
