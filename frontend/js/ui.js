@@ -8,6 +8,14 @@ export const $ = (selector, root = document) => root.querySelector(selector);
 /** Every element matching `selector` inside `root` (default: the document), as an array. */
 export const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
 
+/** A new element with an optional class and text (set as textContent, so it is never parsed as HTML). */
+export function el(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined && text !== null) node.textContent = text;
+  return node;
+}
+
 const HTML_ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 
 /** Escape text for use inside HTML element content or a quoted attribute value. */

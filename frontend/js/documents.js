@@ -3,7 +3,7 @@
 // restricts the chat's search to the checked documents.
 import { apiFetch, apiJson } from "./api.js";
 import { getCurrentUser } from "./auth.js";
-import { $, formatBytes, formatDate, toast } from "./ui.js";
+import { $, el, formatBytes, formatDate, toast } from "./ui.js";
 
 const POLL_MS = 1500; // job status
 const LIST_POLL_MS = 4000; // the list, while a document someone else uploaded is still processing
@@ -21,13 +21,6 @@ let uploadCount = 0;
 
 const isAdmin = () => getCurrentUser()?.role === "admin";
 const extensionOf = (name) => (name.includes(".") ? name.split(".").pop().toLowerCase() : "");
-
-function el(tag, className, text) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
 
 function pill(status) {
   return el("span", `pill pill-${status}`, status);

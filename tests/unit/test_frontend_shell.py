@@ -237,6 +237,13 @@ def test_the_spec_functions_are_exported() -> None:
     assert {
         "loadDocuments", "renderDocuments", "uploadFiles", "trackJob", "deleteDocument", "selectedDocIds",
     } <= exported["documents.js"]  # fmt: skip
+    assert {
+        "loadSessions", "renderSessions", "openSession", "newSession", "deleteSession", "currentSessionId",
+    } <= exported["sessions.js"]  # fmt: skip
+    assert {
+        "sendMessage", "renderUserMessage", "createBotMessage", "handleEvent", "renderSources", "renderDone",
+        "stopGeneration",
+    } <= exported["chat.js"]  # fmt: skip
     assert {"boot", "showApp", "showAuth"} <= exported["app.js"]
 
 

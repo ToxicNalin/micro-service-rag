@@ -1,7 +1,9 @@
 // Entry point, loaded by index.html as a module: restore the session, then show the app or the
 // login screen; switch views on the auth:login / auth:logout events.
 import { bindAuthForms, logout, resetAuthForms, restoreSession, showLogin } from "./auth.js";
+import { bindChat, resetConversation } from "./chat.js";
 import { bindDocuments, loadDocuments } from "./documents.js";
+import { bindSessions, loadSessions } from "./sessions.js";
 import { $, $$, toast } from "./ui.js";
 
 const ROLE_LABELS = { admin: "Admin", member: "Member" };
@@ -11,8 +13,6 @@ const LOGOUT_MESSAGES = {
 };
 // lists and the chat that hold one user's data; emptied whenever the user changes
 const USER_DATA_LISTS = ["#session-list", "#job-list", "#document-list", "#user-list"];
-
-let emptyState = null; // the chat's "Ask about your documents" placeholder, kept to restore it
 
 /** Show the app for a logged-in user; admin-only controls are hidden for members. */
 export function showApp(user) {
@@ -27,7 +27,8 @@ export function showApp(user) {
   $("#auth-view").hidden = true;
   $("#app-view").hidden = false;
   $("#chat-input").focus();
-  loadDocuments(); // shows its own error toast
+  loadSessions(); // both show their own error toast
+  loadDocuments();
 }
 
 /** Show the login screen; nothing from the previous user stays on the page. */
@@ -45,7 +46,7 @@ export function showAuth() {
 
 function clearUserData() {
   for (const selector of USER_DATA_LISTS) $(selector).replaceChildren();
-  $("#messages").replaceChildren(...(emptyState ? [emptyState] : []));
+  resetConversation(); // also stops an answer that is still streaming
   $("#chat-title").textContent = "New chat";
   $("#chat-input").value = "";
 }
@@ -76,6 +77,10 @@ function bindShell() {
   $("#sidebar-open").addEventListener("click", openSidebar);
   $("#sidebar-close").addEventListener("click", closeSidebar);
   $("#sidebar-backdrop").addEventListener("click", closeSidebar);
+  // on a phone, picking a chat or starting a new one goes back to the conversation
+  $("#sidebar").addEventListener("click", (event) => {
+    if (event.target.closest("#session-list .item-main, #new-chat-btn")) closeSidebar();
+  });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && $("#app-view").classList.contains("sidebar-open")) closeSidebar();
   });
@@ -85,9 +90,10 @@ function bindShell() {
 
 /** Start the UI: attach handlers, restore the session (refresh cookie), show the right view. */
 export async function boot() {
-  emptyState = $("#empty-state");
+  bindChat();
   bindAuthForms();
   bindDocuments();
+  bindSessions();
   bindShell();
   window.addEventListener("auth:login", (event) => showApp(event.detail));
   window.addEventListener("auth:logout", (event) => {

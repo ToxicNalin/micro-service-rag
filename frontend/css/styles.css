@@ -824,6 +824,16 @@ body:not(.is-admin) .admin-only {
 .timings {
   font-family: var(--mono);
   font-size: 0.74rem;
+  cursor: help;
+}
+
+.msg-note {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.msg-bot > .warning {
+  max-width: min(46rem, 100%);
 }
 
 .warning {
@@ -942,12 +952,17 @@ body:not(.is-admin) .admin-only {
 }
 
 .source-card {
+  display: block; /* a <button>: lay its spans out as blocks, left-aligned */
+  width: 100%;
   min-width: 0;
   padding: 0.55rem 0.7rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-small);
   background: var(--surface);
+  color: inherit;
   cursor: pointer;
+  font: inherit;
+  text-align: left;
   transition: opacity 0.2s, border-color 0.2s, box-shadow 0.2s;
 }
 
@@ -998,6 +1013,7 @@ body:not(.is-admin) .admin-only {
 }
 
 .source-meta {
+  display: block;
   margin-top: 0.2rem;
   color: var(--text-faint);
   font-size: 0.76rem;
