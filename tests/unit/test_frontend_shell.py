@@ -234,6 +234,9 @@ def test_the_spec_functions_are_exported() -> None:
     assert {
         "showLogin", "showRegister", "login", "register", "logout", "restoreSession", "getCurrentUser",
     } <= exported["auth.js"]  # fmt: skip
+    assert {
+        "loadDocuments", "renderDocuments", "uploadFiles", "trackJob", "deleteDocument", "selectedDocIds",
+    } <= exported["documents.js"]  # fmt: skip
     assert {"boot", "showApp", "showAuth"} <= exported["app.js"]
 
 

@@ -1,6 +1,7 @@
 // Entry point, loaded by index.html as a module: restore the session, then show the app or the
 // login screen; switch views on the auth:login / auth:logout events.
 import { bindAuthForms, logout, resetAuthForms, restoreSession, showLogin } from "./auth.js";
+import { bindDocuments, loadDocuments } from "./documents.js";
 import { $, $$, toast } from "./ui.js";
 
 const ROLE_LABELS = { admin: "Admin", member: "Member" };
@@ -26,12 +27,14 @@ export function showApp(user) {
   $("#auth-view").hidden = true;
   $("#app-view").hidden = false;
   $("#chat-input").focus();
+  loadDocuments(); // shows its own error toast
 }
 
 /** Show the login screen; nothing from the previous user stays on the page. */
 export function showAuth() {
   closeSidebar();
   clearUserData();
+  $("#toasts").replaceChildren(); // they can name the previous user's files
   document.body.classList.remove("is-admin");
   for (const el of $$(".admin-only")) el.hidden = true;
   for (const id of ["#user-name", "#tenant-name", "#user-role"]) $(id).textContent = "";
@@ -84,6 +87,7 @@ function bindShell() {
 export async function boot() {
   emptyState = $("#empty-state");
   bindAuthForms();
+  bindDocuments();
   bindShell();
   window.addEventListener("auth:login", (event) => showApp(event.detail));
   window.addEventListener("auth:logout", (event) => {

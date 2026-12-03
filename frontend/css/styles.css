@@ -580,6 +580,23 @@ body:not(.is-admin) .admin-only {
 .item input[type="checkbox"] {
   flex: none;
   accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.item input[type="checkbox"]:disabled {
+  cursor: not-allowed;
+  opacity: 0.35;
+}
+
+.item-meta.error {
+  overflow: hidden;
+  color: var(--danger);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#doc-scope .link-btn {
+  font-size: inherit;
 }
 
 .empty-note {
@@ -628,16 +645,20 @@ body:not(.is-admin) .admin-only {
   color: var(--text-muted);
 }
 
+.pill-uploading,
 .pill-parsing,
 .pill-embedding,
-.pill-indexing {
+.pill-indexing,
+.pill-processing {
   background: var(--accent-soft);
   color: var(--accent);
 }
 
+.pill-uploading::before,
 .pill-parsing::before,
 .pill-embedding::before,
-.pill-indexing::before {
+.pill-indexing::before,
+.pill-processing::before {
   width: 0.45rem;
   height: 0.45rem;
   border-radius: 50%;
