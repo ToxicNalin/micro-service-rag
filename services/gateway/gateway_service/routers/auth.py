@@ -181,7 +181,12 @@ async def me(request: Request, principal: Principal = Depends(get_principal)) ->
     return relay(await _call_auth(request, "GET", "/auth/me", principal=principal))
 
 
-@router.post("/change-password", status_code=status.HTTP_204_NO_CONTENT)
+@router.post(
+    "/change-password",
+    status_code=status.HTTP_204_NO_CONTENT,
+    # it checks the current password, so it gets the login limit: a stolen access token can't brute-force it
+    dependencies=[Depends(login_rate_limit)],
+)
 async def change_password(
     body: ChangePasswordBody, request: Request, principal: Principal = Depends(get_principal)
 ) -> Response:

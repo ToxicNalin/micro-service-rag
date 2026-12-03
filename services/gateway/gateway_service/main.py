@@ -21,7 +21,11 @@ from gateway_service.clients import ServiceClients, UpstreamError
 from gateway_service.config import Settings, get_settings
 from gateway_service.llm import build_llm
 from gateway_service.memory import ChatMemory
-from gateway_service.middleware import SecurityHeadersMiddleware, security_headers_for
+from gateway_service.middleware import (
+    BodySizeLimitMiddleware,
+    SecurityHeadersMiddleware,
+    security_headers_for,
+)
 from gateway_service.routers import admin, auth, chat, documents, health, sessions, users
 
 log = logging.getLogger("gateway_service")
@@ -102,7 +106,7 @@ async def _redis_error(request: Request, exc: Exception) -> JSONResponse:
 async def _unhandled_error(request: Request, exc: Exception) -> Response:
     # Starlette runs this handler outside all middleware, so add the security headers here too.
     response = await unhandled_exception_handler(request, exc)
-    response.headers.update(security_headers_for(request.url.path))
+    response.headers.update(security_headers_for(request.url.path, docs=request.app.docs_url is not None))
     return response
 
 
@@ -110,8 +114,18 @@ def create_app() -> FastAPI:
     """Build the gateway FastAPI app."""
     # read straight from the environment: settings validation must not run at import time
     configure_logging(os.getenv("SERVICE_NAME", "gateway"), os.getenv("LOG_LEVEL", "INFO"))
-    app = FastAPI(title="DocMind gateway", lifespan=lifespan)
-    app.add_middleware(SecurityHeadersMiddleware)
+    # No API docs in production: Swagger UI and ReDoc need a weaker CSP (middleware.DOCS_PATHS).
+    docs = os.getenv("ENVIRONMENT", "development").strip().lower() != "production"
+    app = FastAPI(
+        title="DocMind gateway",
+        lifespan=lifespan,
+        docs_url="/docs" if docs else None,
+        redoc_url="/redoc" if docs else None,
+        openapi_url="/openapi.json" if docs else None,
+    )
+    # the last one added runs first: request ID → security headers → body-size limit → the app
+    app.add_middleware(BodySizeLimitMiddleware)
+    app.add_middleware(SecurityHeadersMiddleware, docs=docs)
     app.add_middleware(RequestIdMiddleware)
     app.add_exception_handler(UpstreamError, _upstream_error)
     app.add_exception_handler(RedisError, _redis_error)

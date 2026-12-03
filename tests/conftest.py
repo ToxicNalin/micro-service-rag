@@ -19,7 +19,7 @@ from qdrant_client import QdrantClient
 
 from common import embeddings, vectorstore
 from common.security import JWTVerifier, Principal, set_verifier
-from common.settings import clear_settings_caches
+from common.settings import DB_PASSWORD_ENV_VARS, clear_settings_caches
 from retrieval_service import search as retrieval_search
 
 TEST_INTERNAL_TOKEN = "test-internal-token"
@@ -40,6 +40,8 @@ def test_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setenv("QDRANT_URL", "http://qdrant.invalid:6333")
     monkeypatch.setenv("MODEL_CACHE", "/tmp/docmind-test-models")  # noqa: S108 - never written by tests
     monkeypatch.setenv("PER_TENANT_IDF", "true")
+    for name in DB_PASSWORD_ENV_VARS:  # a shell that loaded .env must not leak them into the production check
+        monkeypatch.delenv(name, raising=False)
     clear_settings_caches()
     set_verifier(None)
 

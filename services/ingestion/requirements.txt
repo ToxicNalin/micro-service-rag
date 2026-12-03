@@ -11,5 +11,5 @@ alembic==1.20.1
 python-multipart==0.0.32
 qdrant-client==1.20.0
 fastembed==0.9.1
-pypdf==6.17.0
+pypdf==6.21.4
 python-docx==1.2.0

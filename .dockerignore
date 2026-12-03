@@ -1,5 +1,6 @@
 .git
 .env
+**/*.pem
 .venv*
 **/__pycache__
 tests

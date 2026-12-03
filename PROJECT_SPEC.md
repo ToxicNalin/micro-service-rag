@@ -220,7 +220,7 @@ Each service adds its own libraries:
 | ingestion | `python-multipart` | 0.0.32 | Multipart file uploads in FastAPI |
 | ingestion | `qdrant-client` | 1.20.0 | Write and delete vectors |
 | ingestion | `fastembed` | 0.9.1 | Local ONNX embeddings (dense + BM25) on CPU, without torch |
-| ingestion | `pypdf` | 6.17.0 | PDF text extraction, page by page |
+| ingestion | `pypdf` | 6.21.4 | PDF text extraction, page by page |
 | ingestion | `python-docx` | 1.2.0 | Word (.docx) parsing, with headings and tables |
 | retrieval | `qdrant-client` | 1.20.0 | Hybrid queries, cache collection |
 | retrieval | `fastembed` | 0.9.1 | Query embeddings and the cross-encoder reranker (`TextCrossEncoder`) |
@@ -2065,16 +2065,16 @@ After each frontend step, rebuild the gateway (`docker compose up -d --build gat
 **Read first:** §1.5.
 
 **Instructions:** go through this checklist, fix anything that fails, and add a test where marked (T):
-- [ ] All request models forbid extra fields.
-- [ ] A generic exception handler in every service returns `{"detail": "internal error", "request_id": ...}` without stack traces (T).
-- [ ] Logs never contain passwords, password hashes, access tokens or refresh tokens (T: capture logs during the auth flow and search them for the raw values).
-- [ ] With `ENVIRONMENT=production`, services refuse to start if `INTERNAL_API_TOKEN` or a DB password still starts with `change-me` (T).
-- [ ] Refresh cookie flags as specified; `COOKIE_SECURE=true` documented for HTTPS.
-- [ ] CSP and security headers present; the UI has no inline scripts.
-- [ ] Only the gateway port is published on `0.0.0.0`.
-- [ ] Uploads: filename sanitized, size limit enforced while reading, type allowlist.
-- [ ] Rate limits on login/register and chat/ask.
-- [ ] Optional: `pip install pip-audit` and run `pip-audit -r services/<name>/requirements.txt` for each service.
+- [x] All request models forbid extra fields.
+- [x] A generic exception handler in every service returns `{"detail": "internal error", "request_id": ...}` without stack traces (T).
+- [x] Logs never contain passwords, password hashes, access tokens or refresh tokens (T: capture logs during the auth flow and search them for the raw values).
+- [x] With `ENVIRONMENT=production`, services refuse to start if `INTERNAL_API_TOKEN` or a DB password still starts with `change-me` (T).
+- [x] Refresh cookie flags as specified; `COOKIE_SECURE=true` documented for HTTPS.
+- [x] CSP and security headers present; the UI has no inline scripts.
+- [x] Only the gateway port is published on `0.0.0.0`.
+- [x] Uploads: filename sanitized, size limit enforced while reading, type allowlist.
+- [x] Rate limits on login/register and chat/ask.
+- [x] Optional: `pip install pip-audit` and run `pip-audit -r services/<name>/requirements.txt` for each service.
 
 **Done when:**
 - [ ] every box is ticked and `python -m pytest -q` passes.
@@ -2249,7 +2249,7 @@ Claude ticks a box when a step's tests pass; you confirm it with the "Done when"
 - [x] 6.5 Admin panel
 - [x] 7.1 Tenant-isolation test suite
 - [x] 7.2 Offline end-to-end test
-- [ ] 7.3 Security review pass
+- [x] 7.3 Security review pass
 - [ ] 8.1 Evaluation client and test set
 - [ ] 8.2 RAGAS runner, reports and thresholds
 - [ ] 8.3 (optional) Synthetic test-set generator
@@ -2395,3 +2395,12 @@ Design decisions made in this spec. Claude appends new rows when a step forces a
 | 2026-12-03 | 7.2 | A `no_network` fixture makes any DNS lookup, any connection to a non-loopback host, and any connection to the Docker stack's ports (5432, 6379, 6333/6334, 8000-8003) raise; a test checks the guard itself | The "Docker stopped, Wi-Fi off" condition holds on every run, not only when someone remembers to switch things off. Loopback stays open because Windows' event loop wakes itself through a loopback socket pair. |
 | 2026-12-03 | 7.2 | The flow test also checks: the register response has no refresh token in its body and an httpOnly cookie; the SSE stage order (`planning → retrieving → sources → generating → token… → done`, and `cache_hit → sources → token → done` for the cached answer); the real chunk text reached the prompt; the cached answer didn't call the model; deleting the document empties search too; three sessions were saved; after logout neither the rotated-away nor the last refresh token works | |
 | 2026-12-03 | 7.2 | Verified with the Docker stack stopped (0 containers running): 2 passed, and the stack was started again. Removing ingestion's in-process cache hook made the test fail at "no longer cached" (the guard blocked the lookup of `retrieval`, so the stale answer stayed) | |
+| 2026-12-03 | 7.3 | Review result: request models (`extra="forbid"`, checked in 7.1), the generic 500 handler, log hygiene, the refresh cookie flags (`COOKIE_SECURE` is documented in `.env.example`), the security headers and the inline-script-free UI, the port bindings, upload filename/type/per-file checks and the login/register and chat/ask rate limits already passed. Fixed: the production secret check, unbounded request bodies, the API docs in production, change-password guessing and `pypdf` (rows below). The step names no test file, so its tests live in `tests/integration/test_security_review.py` (its docstring maps every checklist item to the test that covers it) | One place to see the whole review. |
+| 2026-12-03 | 7.3 | `check_production_secrets` also refuses `POSTGRES_PASSWORD`, `AUTH_DB_PASSWORD` and `INGESTION_DB_PASSWORD` (`common.settings.DB_PASSWORD_ENV_VARS`, read from the environment). It matches `change-me` anywhere in a value, ignoring case, and its error names the variables in upper case, never their values | Compose hands the whole `.env` to every service, but only `DATABASE_URL` was a setting, so the Postgres superuser password was never checked. "Anywhere" catches the password inside `DATABASE_URL`. Auth and ingestion run `alembic upgrade head` before uvicorn, so their migrations still run once before the refusal. `test_env` unsets the three variables, so a shell that loaded `.env` can't change test results. |
+| 2026-12-03 | 7.3 | New gateway `BodySizeLimitMiddleware` (pure ASGI, the innermost middleware, so its 413 still gets the security headers and the request log). Bodies over 1 MB get 413, except `POST /api/documents`, which may carry `4 × MAX_UPLOAD_MB` + 1 MB (101 MB by default). A declared `Content-Length` over the limit is refused before anything is read; a chunked body is counted as it arrives and cut off once it is over. The upload message names both limits ("upload is larger than 100 MB in total (files may be up to 25 MB each); send fewer files at a time") | Starlette reads a whole body, spooling uploads to disk, before any route code or auth check runs, so anyone could make the gateway buffer an unbounded body. The per-file 413 (5.3) only came afterwards. Internal services aren't public and keep no extra limit. Known limit: an upload batch over 100 MB in total has to be split by the user. |
+| 2026-12-03 | 7.3 | With `ENVIRONMENT=production` the gateway serves no `/docs`, `/redoc` or `/openapi.json` (404). `SecurityHeadersMiddleware(docs=False)` and the generic 500 handler then never use the docs CSP | Settles the 5.1 note: in production every path keeps the strict CSP. Development keeps Swagger for Step 5.2's checks; the internal services keep their docs (127.0.0.1 only). `create_app()` reads `ENVIRONMENT` with `os.getenv`, like `LOG_LEVEL`. |
+| 2026-12-03 | 7.3 | `POST /api/auth/change-password` also has `login_rate_limit` (per IP, the same counter as login and register) | It checks the current password, and auth's lockout covers only login, so a stolen access token could otherwise guess the password without limit. |
+| 2026-12-03 | 7.3 | `pypdf` 6.17.0 → 6.21.4 (§2.3, `services/ingestion/requirements.txt`) | `pip-audit` (run from a separate venv; `-r` per service with `--no-deps`, plus the installed environment, 88 packages) found 25 advisories, all in `pypdf` 6.17.0 and all fixed by 6.21.4, the last 6.x release (7.x is a new major version). Crafted PDFs could cause infinite loops, large memory use or long runtimes, and one reached arbitrary image parsers. Public sign-up lets anyone upload a PDF, and two stuck jobs would block ingestion for every tenant. No other package had a known vulnerability. |
+| 2026-12-03 | 7.3 | `.dockerignore` also excludes `**/*.pem` | Defence in depth: a local JWT key can never end up in an image. |
+| 2026-12-03 | 7.3 | Checked, not changed: uvicorn trusts `X-Forwarded-For` only from `127.0.0.1` (its default), so on Docker the login limit can't be dodged with a forged header (live: 3 logins with different forged IPs while limited all got 429). Behind an HTTPS reverse proxy, set `FORWARDED_ALLOW_IPS` to the proxy's address, so the limit sees real client IPs, and add HSTS at the proxy | Documents the 5.2 note for an HTTPS deployment. |
+| 2026-12-03 | 7.3 | Verified: deliberately breaking the code made `test_security_review.py` fail in 9 of 10 cases (a 500 that echoes the exception; a password logged at DEBUG; the refresh cookie logged by the gateway; no DB-password check; no `DATABASE_URL` check; docs on in production; no body limit; no up-front `Content-Length` check; no change-password limit). The 10th, turning off the formatter's redaction of `extra` fields, leaks nothing because no code puts a secret there (`test_sensitive_extra_fields_are_redacted` covers the redaction itself). Live on the rebuilt stack: security headers and cookie flags; a real 3-page PDF ingested with `pypdf` 6.21.4; `../../etc/review.pdf` was stored as `review.pdf`; `.exe` → 415; a 25 MB + 1 byte file → 413; a 2 MB JSON login → 413; a 110 MB upload → 413 in 7 ms with 0 bytes sent; the same body chunked → 413, with the gateway left at 139 MB and an empty `/tmp`; 9 wrong change-password guesses then 429; the auth flow's 15 passwords and tokens absent from the gateway and auth logs; `ENVIRONMENT=production` with a placeholder token → "refusing to start … INTERNAL_API_TOKEN" (exit 3); docs → 404 and the UI → 200 in the production image | The tests and the live stack agree. |

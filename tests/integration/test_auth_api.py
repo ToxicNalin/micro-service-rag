@@ -91,7 +91,7 @@ def test_production_refuses_placeholder_secrets(monkeypatch: pytest.MonkeyPatch,
     monkeypatch.setenv("ENVIRONMENT", "production")
     monkeypatch.setenv("INTERNAL_API_TOKEN", "change-me-to-a-long-random-string")
     auth_config.get_settings.cache_clear()
-    with pytest.raises(RuntimeError, match="internal_api_token"), TestClient(create_app()):
+    with pytest.raises(RuntimeError, match="INTERNAL_API_TOKEN"), TestClient(create_app()):
         pass
 
 

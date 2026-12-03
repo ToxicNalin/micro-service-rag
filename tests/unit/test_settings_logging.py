@@ -208,6 +208,6 @@ def test_production_check_rejects_placeholders(monkeypatch: pytest.MonkeyPatch) 
     from common.settings import check_production_secrets
 
     monkeypatch.setenv("ENVIRONMENT", "production")
-    with pytest.raises(RuntimeError, match="internal_api_token"):
+    with pytest.raises(RuntimeError, match="INTERNAL_API_TOKEN"):
         check_production_secrets(BaseServiceSettings(internal_api_token="change-me-x"))
     check_production_secrets(BaseServiceSettings(internal_api_token="a-real-random-value"))

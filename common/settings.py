@@ -1,5 +1,6 @@
 """Typed settings shared by all services, loaded from environment variables."""
 
+import os
 import re
 from functools import lru_cache
 
@@ -44,20 +45,31 @@ def get_vector_settings() -> VectorSettings:
     return VectorSettings()
 
 
+PLACEHOLDER = "change-me"
 _SECRET_FIELD = re.compile(r"token|password|secret|api_key|database_url", re.I)
+# Docker Compose hands the whole .env to every service, so the database passwords reach each one.
+# None of them is a settings field (only DATABASE_URL is), so they are read from the environment.
+DB_PASSWORD_ENV_VARS = ("POSTGRES_PASSWORD", "AUTH_DB_PASSWORD", "INGESTION_DB_PASSWORD")
 
 
 def check_production_secrets(settings: BaseSettings) -> None:
-    """Refuse to start in production while any secret setting still holds a `change-me` placeholder."""
-    if getattr(settings, "environment", "development").lower() != "production":
+    """Refuse to start in production while a secret still holds a `change-me` placeholder.
+
+    Checks every secret-looking setting (tokens, passwords, API keys, DATABASE_URL) and the database
+    passwords in DB_PASSWORD_ENV_VARS. The error names the variables, never their values.
+    """
+    if getattr(settings, "environment", "development").strip().lower() != "production":
         return
-    bad = sorted(
-        name
+    bad = {
+        name.upper()
         for name, value in settings.model_dump().items()
-        if _SECRET_FIELD.search(name) and isinstance(value, str) and "change-me" in value
-    )
+        if _SECRET_FIELD.search(name) and isinstance(value, str) and PLACEHOLDER in value.lower()
+    }
+    bad |= {name for name in DB_PASSWORD_ENV_VARS if PLACEHOLDER in os.environ.get(name, "").lower()}
     if bad:
-        raise RuntimeError(f"refusing to start in production with placeholder secrets: {', '.join(bad)}")
+        raise RuntimeError(
+            f"refusing to start in production with placeholder secrets: {', '.join(sorted(bad))}"
+        )
 
 
 def clear_settings_caches() -> None:
